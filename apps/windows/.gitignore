@@ -1,0 +1,7 @@
+# Build artifacts (keep Cargo.lock tracked for reproducible builds)
+/target/
+/dist/
+*.exe
+*.pdb
+*.obj
+*.res.o
