@@ -5,6 +5,18 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-29
+
+### Added
+- **macOS 27 SwiftUI Native Client (`apps/macos/`, Wave 5A)**:
+  - Built pure-native Swift 6 / SwiftUI macOS application (`PortGate.xcodeproj`, `macosx27.3` SDK, ~7.8 MB) statically linking `libportgate_client_ffi.a` with zero WebView, OpenSSL, or third-party dynamic library dependencies.
+  - Implemented 4-section main window (identity header + drag-and-drop `portgate-bootstrap.json`, unified TTL/renewal bar with 15-minute `UNUserNotificationCenter` expiring-soon alerts, multi-socket editor with inline probing/public-port copy/hot-reload, collapsible redacted diagnostic log drawer), persistent `MenuBarExtra`, read-only sibling bootstrap auto-import into `~/Library/Application Support/PortGate`, graceful `applicationWillTerminate` disconnect, and 18 Swift unit/integration tests.
+- **Windows Lightweight Native UI Client (`apps/windows/`, Wave 5B)**:
+  - Built standalone pure-Rust Slint (`renderer-software`) Windows desktop client (`portgate-desktop.exe`, ~13.5 MB) directly embedding `portgate-client-core` with zero Electron, Chromium, WebView2, or non-system DLL dependencies and embedded `asInvoker` manifest (no UAC prompts).
+  - Implemented 4-section UI matching macOS semantics, native Win32 `Shell_NotifyIconW` system tray residency (close-to-tray preventing accidental tunnel drop + tray context menu + notifications), sibling bootstrap auto-import to `%LOCALAPPDATA%\PortGate\`, headless `--smoke-verify` verification mode, 11 unit/integration tests, and reproducible `x86_64-pc-windows-gnullvm` cross-compilation script.
+- **3-Platform Packaging & Delivery Pipeline (`packaging/`, Wave 5C)**:
+  - Added automated cross-build scripts (`build-web.sh`, `build-linux.sh` statically linked musl `amd64`/`arm64`, `build-macos.sh` with codesign/notarization hooks, `build-windows.sh` with Authenticode hooks, `build-all.sh`), SHA-256 manifest generator & tamper detector (`generate-manifest.sh`), server artifact registration (`register-artifacts.sh`), and end-to-end delivery & zero-tamper verification (`verify-delivery.sh`).
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

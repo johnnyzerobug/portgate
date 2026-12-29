@@ -126,7 +126,9 @@ log_info "Building apps/windows (version=${VERSION}, target=${RUST_TARGET})"
     # Reference variables so shellcheck sees intentional dynamic target naming if extended later.
     : "${triple_under}" "${triple_upper}"
 
-    if [[ -x "${WIN_APP_DIR}/scripts/build.sh" && "${PORTGATE_WINDOWS_USE_APP_SCRIPT:-0}" == "1" ]]; then
+    if [[ -x "${WIN_APP_DIR}/scripts/build_windows.sh" && "${RUST_TARGET}" == "x86_64-pc-windows-gnullvm" ]]; then
+        "${WIN_APP_DIR}/scripts/build_windows.sh"
+    elif [[ -x "${WIN_APP_DIR}/scripts/build.sh" && "${PORTGATE_WINDOWS_USE_APP_SCRIPT:-0}" == "1" ]]; then
         "${WIN_APP_DIR}/scripts/build.sh" --target "${RUST_TARGET}"
     else
         cargo build --release --manifest-path "${WIN_APP_DIR}/Cargo.toml" --target "${RUST_TARGET}"
@@ -140,6 +142,7 @@ fi
 
 BUILT_EXE=""
 for candidate in \
+    "${RELEASE_DIR}/portgate-desktop.exe" \
     "${RELEASE_DIR}/portgate.exe" \
     "${RELEASE_DIR}/portgate-windows.exe" \
     "${RELEASE_DIR}/PortGate.exe"; do

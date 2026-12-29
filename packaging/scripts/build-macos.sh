@@ -139,7 +139,11 @@ build_ffi_staticlib() {
     local rust_target="$1"
     rustup_target_installed "${rust_target}" || die "Rust target '${rust_target}' is not installed. Run: rustup target add ${rust_target}"
     log_info "Building portgate-client-ffi staticlib for ${rust_target}"
-    (cd "${PORTGATE_REPO_ROOT}" && cargo build --locked --release -p portgate-client-ffi --target "${rust_target}")
+    (
+        cd "${PORTGATE_REPO_ROOT}"
+        export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+        cargo build --locked --release -p portgate-client-ffi --target "${rust_target}"
+    )
     local lib_path="${PORTGATE_REPO_ROOT}/target/${rust_target}/release/libportgate_client_ffi.a"
     [[ -f "${lib_path}" ]] || die "Expected static library missing at ${lib_path}"
 }
@@ -183,6 +187,8 @@ else
 fi
 
 cp "${PORTGATE_REPO_ROOT}/crates/client-ffi/include/"* "${FFI_STAGE_DIR}/include/"
+mkdir -p "${MACOS_APP_DIR}/build/ffi"
+cp -f "${FFI_STAGE_DIR}/lib/libportgate_client_ffi.a" "${MACOS_APP_DIR}/build/ffi/libportgate_client_ffi.a"
 log_ok "Staged portgate-client-ffi staticlib + headers for macos/${ARCH}"
 
 XCODE_ARCHS=""

@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- Disabled App Sandbox so PortGate can read sibling portgate-bootstrap.json and forward arbitrary user-declared LAN sockets -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
     <!-- Outbound TLS 443 / QUIC 443 tunnel connections and private LAN target forwarding -->
     <key>com.apple.security.network.client</key>
     <true/>
