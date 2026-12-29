@@ -22,13 +22,13 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 export function formatBps(bps: number | null | undefined): string {
   if (bps == null || !Number.isFinite(bps) || bps <= 0) {
-    return '0 B/s';
+    return '0 bps';
   }
-  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  const units = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
   let value = bps;
   let idx = 0;
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024;
+  while (value >= 1000 && idx < units.length - 1) {
+    value /= 1000;
     idx += 1;
   }
   const digits = idx === 0 ? 0 : value >= 100 ? 1 : 2;

@@ -5,6 +5,19 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- **Phase 1 Cross-Binary E2E Verification Gate (Wave 3)**:
+  - Added automated cross-binary E2E regression suite (`crates/server/tests/phase1_full_e2e.rs`) executing compiled `portgate-server` and extracted `portgate` CLI binaries across QUIC and TCP TLS 1.3 + Yamux fallback paths (single-port ALPN + embedded SPA, admin auth/CSRF, zero-tamper ZIP delivery, concurrent multi-instance sessions, SIGKILL reconnect recovery, live TCP/UDP relay, zero-downtime `reload`/`renew`, seconds-precision TTL expiration & cooldown, 3-tier CIDR whitelist, secret rotation kick, redacted log export, offline topology map, and all 6 SSE events).
+
+### Fixed
+- **QUIC Control-Stream Close Drain (`portgate-transport`, `portgate-server`)**: Finished and drained Stream #0 (`SendStream::finish()` + bounded `stopped()` confirmation) prior to `quinn::Connection::close()`, eliminating RFC 9000 §10.2 `CONNECTION_CLOSE` races that could drop `SessionTerminatePush`, `HelloResp` rejections, `ProtocolError`, or `GracefulCloseAck` frames (DEF-001).
+- **Linux One-Time Bootstrap Interoperability (`portgate-client-core`, `portgate-server`)**: Extended `ConfigStore::load_or_init` to auto-import and track `config_dir/portgate-bootstrap.json` alongside read-only sibling hints, added offline log redaction for pending bootstrap files, and aligned root-user Linux bootstrap scripts to write into `/etc/portgate` (DEF-002).
+- **Admin Console Throughput Units (`web/`, `docs/api-and-protocol.md`)**: Aligned frontend `formatBps()` to display server-reported `bits/s` rates (`bps`/`Kbps`/`Mbps`/`Gbps`) without 8× byte-unit distortion and documented explicit `bits/s` units in the protocol spec (DEF-003).
+- **Cumulative Traffic Persistence Across Resume/Unpause (`portgate-server`)**: Seeded `MappingRuntimeState` and `collect_traffic_tick` baselines from persisted SQLite byte totals so reconnect recovery and mapping pause/resume preserve monotonic cumulative counts without rate spikes (DEF-004).
+- **QUIC Flag Synchronization (`portgate-server`)**: Synchronized `--enable-quic false` into `system_settings` and gated bootstrap `enable_quic` by actual bound QUIC endpoint availability (DEF-005).
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

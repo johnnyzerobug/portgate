@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatBps } from '@/lib/utils';
 import {
   ApiError,
   apiRequest,
@@ -256,5 +257,15 @@ describe('API Client (CSRF headers, credentials, envelope unwrap & errors)', () 
 
     await expect(apiRequest('/overview')).rejects.toThrow('会话已过期');
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats server bits/s throughput accurately without 8x unit distortion', () => {
+    expect(formatBps(0)).toBe('0 bps');
+    expect(formatBps(null)).toBe('0 bps');
+    expect(formatBps(800)).toBe('800 bps');
+    expect(formatBps(1000)).toBe('1.00 Kbps');
+    expect(formatBps(800_000)).toBe('800.0 Kbps');
+    expect(formatBps(1_500_000)).toBe('1.50 Mbps');
+    expect(formatBps(2_500_000_000)).toBe('2.50 Gbps');
   });
 });

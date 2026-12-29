@@ -202,7 +202,7 @@ sequenceDiagram
 ### 3.3 总览与离线地理拓扑域
 | 接口 | 认证 | 核心请求参数 | 核心响应体 |
 | :--- | :--- | :--- | :--- |
-| `GET /overview` | 需登录 | 无 | `summary`（`identity_total`、`online_sessions`、`pending_approvals`、`active_mappings`、`active_conns`、`port_pool_used`、`port_pool_total`、`rx_bps`、`tx_bps`、`bytes_in_total`、`bytes_out_total`）、`server_node`（公网主机、GeoIP 位置、服务端版本）、`map_nodes[]`（每个在线/近期离线会话的 `session_id`、`identity_id`、`identity_name`、`session_remark`、`status`、`remote_ip`、`geo_source`、`country_code`、`country`、`city`、`lat`、`lng`、`active_mappings`、`active_conns`、`expires_at_ms`、`rtt_ms`） |
+| `GET /overview` | 需登录 | 无 | `summary`（`identity_total`、`online_sessions`、`pending_approvals`、`active_mappings`、`active_conns`、`port_pool_used`、`port_pool_total`、`rx_bps`（bits/s）、`tx_bps`（bits/s）、`bytes_in_total`、`bytes_out_total`）、`server_node`（公网主机、GeoIP 位置、服务端版本）、`map_nodes[]`（每个在线/近期离线会话的 `session_id`、`identity_id`、`identity_name`、`session_remark`、`status`、`remote_ip`、`geo_source`、`country_code`、`country`、`city`、`lat`、`lng`、`active_mappings`、`active_conns`、`expires_at_ms`、`rtt_ms`） |
 | `GET /events/stream` | 需登录 | 可选 `Last-Event-ID` 头 | `text/event-stream` 实时事件流（详见第 3.9 节） |
 
 ### 3.4 标识管理与带标识客户端分发域
@@ -267,7 +267,7 @@ sequenceDiagram
 | `approval.decided` | 工单被批准、拒绝或自动取消 | `approval_id`、`status`、`session_id`、`pending_approval_count` |
 | `session.updated` | 会话上线、恢复、状态变更、续期、到期或强断 | 完整 `map_node` 摘要对象 + `session_status` + `terminate_reason` |
 | `mapping.updated` | 单条映射新增、启停、删除、端口变化或健康状态变化 | `session_id`、`mapping_id`、`status`、`public_port`、`target_health` |
-| `traffic.tick` | 每 2 秒汇总一次活跃会话流量（无活跃流量时不发送） | `server_now_ms`、`global_rx_bps`、`global_tx_bps`、`sessions[]`（`session_id`、`rtt_ms`、`active_conns`、`mappings[]` 含 `mapping_id`、`active_conns`、`bytes_in`、`bytes_out`） |
+| `traffic.tick` | 每 2 秒汇总一次活跃会话流量（无活跃流量时不发送） | `server_now_ms`、`global_rx_bps`（bits/s）、`global_tx_bps`（bits/s）、`sessions[]`（`session_id`、`rtt_ms`、`active_conns`、`mappings[]` 含 `mapping_id`、`active_conns`、`bytes_in`、`bytes_out`） |
 
 ---
 
