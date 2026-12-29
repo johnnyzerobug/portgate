@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Outbound TLS 443 / QUIC 443 tunnel connections and private LAN target forwarding -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <!-- User-selected file access for importing portgate-bootstrap.json and exporting diagnostic log ZIPs -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+</dict>
+</plist>
