@@ -1,0 +1,42 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Rust
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Frontend / Node
+node_modules/
+dist/
+out/
+.vite/
+*.log
+
+# Xcode / macOS
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcuserstate
+build/
+
+# Windows
+*.exe
+*.dll
+*.pdb
+*.obj
+
+# Local runtime & secrets
+.env
+.env.local
+*.db
+*.db-shm
+*.db-wal
+*.mmdb
+data/
+tmp/
