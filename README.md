@@ -15,3 +15,4 @@
 - [概要设计文档（HLD）](./docs/high-level-design.md) — 子系统拆分、进程并发模型、控制/数据面转发管线、客户端共享核心与三端原生集成、前端分层、部署拓扑与风险规避。
 - [详细设计文档（LLD）](./docs/detailed-design.md) — 10 张 SQLite 完整表结构与事务边界、二进制控制帧与 TCP/UDP 数据帧规格、增量审批与端口池算法、管理端 API 矩阵、C-ABI 接口与三端实现细则。
 - [接口与协议规范文档（Protocol & API Spec）](./docs/api-and-protocol.md) — 跨端唯一接口契约：全局枚举与错误码字典、二进制控制/数据帧逐字段规范、管理端全部 REST API 与 SSE 载荷、Linux 本地 IPC 及跨语言 C-ABI 状态快照契约。
+- [多 Subagent 实施方案（Execution Plan）](./docs/execution-plan.md) — 基于本机实测工具链的 7 波次并行分工 DAG、目录所有权隔离矩阵、阶段门禁与 `/compact` 后启动指南。
