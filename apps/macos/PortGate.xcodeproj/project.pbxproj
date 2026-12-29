@@ -1,0 +1,581 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		PG0100000000000000000001 /* PortGateApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000001 /* PortGateApp.swift */; };
+		PG0100000000000000000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000002 /* AppDelegate.swift */; };
+		PG0100000000000000000003 /* ProtocolModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000003 /* ProtocolModels.swift */; };
+		PG0100000000000000000004 /* DraftModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000004 /* DraftModels.swift */; };
+		PG0100000000000000000005 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000005 /* NotificationManager.swift */; };
+		PG0100000000000000000006 /* PortGateFFIBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000006 /* PortGateFFIBridge.swift */; };
+		PG0100000000000000000007 /* LocalTargetProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000007 /* LocalTargetProber.swift */; };
+		PG0100000000000000000008 /* PortGateViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000008 /* PortGateViewModel.swift */; };
+		PG0100000000000000000009 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000009 /* MainWindowView.swift */; };
+		PG010000000000000000000A /* IdentityHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000A /* IdentityHeaderView.swift */; };
+		PG010000000000000000000B /* SessionLifetimeBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000B /* SessionLifetimeBarView.swift */; };
+		PG010000000000000000000C /* MappingsTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000C /* MappingsTableView.swift */; };
+		PG010000000000000000000D /* DiagnosticsLogPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000D /* DiagnosticsLogPanelView.swift */; };
+		PG010000000000000000000E /* MenuBarContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000E /* MenuBarContentView.swift */; };
+		PG010000000000000000000F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = PG020000000000000000000F /* Assets.xcassets */; };
+		PG0100000000000000000011 /* ProtocolDecodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000011 /* ProtocolDecodingTests.swift */; };
+		PG0100000000000000000012 /* ValidationAndFormattingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000012 /* ValidationAndFormattingTests.swift */; };
+		PG0100000000000000000013 /* ViewModelLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000013 /* ViewModelLogicTests.swift */; };
+		PG0100000000000000000014 /* FFIBridgeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PG0200000000000000000014 /* FFIBridgeIntegrationTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		PG0900000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = PG0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = PG0500000000000000000001;
+			remoteInfo = PortGate;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		PG0200000000000000000001 /* PortGateApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortGateApp.swift; sourceTree = "<group>"; };
+		PG0200000000000000000002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		PG0200000000000000000003 /* ProtocolModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolModels.swift; sourceTree = "<group>"; };
+		PG0200000000000000000004 /* DraftModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftModels.swift; sourceTree = "<group>"; };
+		PG0200000000000000000005 /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		PG0200000000000000000006 /* PortGateFFIBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortGateFFIBridge.swift; sourceTree = "<group>"; };
+		PG0200000000000000000007 /* LocalTargetProber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTargetProber.swift; sourceTree = "<group>"; };
+		PG0200000000000000000008 /* PortGateViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortGateViewModel.swift; sourceTree = "<group>"; };
+		PG0200000000000000000009 /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000A /* IdentityHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityHeaderView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000B /* SessionLifetimeBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLifetimeBarView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000C /* MappingsTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MappingsTableView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000D /* DiagnosticsLogPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLogPanelView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000E /* MenuBarContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarContentView.swift; sourceTree = "<group>"; };
+		PG020000000000000000000F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		PG0200000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		PG0200000000000000000011 /* ProtocolDecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolDecodingTests.swift; sourceTree = "<group>"; };
+		PG0200000000000000000012 /* ValidationAndFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValidationAndFormattingTests.swift; sourceTree = "<group>"; };
+		PG0200000000000000000013 /* ViewModelLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModelLogicTests.swift; sourceTree = "<group>"; };
+		PG0200000000000000000014 /* FFIBridgeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFIBridgeIntegrationTests.swift; sourceTree = "<group>"; };
+		PG0200000000000000000015 /* PortGate.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PortGate.entitlements; sourceTree = "<group>"; };
+		PG0200000000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		PG0200000000000000000020 /* PortGate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PortGate.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		PG0200000000000000000021 /* PortGateTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PortGateTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		PG0600000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		PG0600000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		PG0300000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				PG0300000000000000000002 /* PortGate */,
+				PG030000000000000000000A /* PortGateTests */,
+				PG030000000000000000000B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000002 /* PortGate */ = {
+			isa = PBXGroup;
+			children = (
+				PG0300000000000000000003 /* Sources */,
+				PG020000000000000000000F /* Assets.xcassets */,
+				PG0200000000000000000010 /* Info.plist */,
+				PG0200000000000000000015 /* PortGate.entitlements */,
+			);
+			path = PortGate;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000003 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				PG0300000000000000000004 /* App */,
+				PG0300000000000000000005 /* Models */,
+				PG0300000000000000000006 /* Bridge */,
+				PG0300000000000000000007 /* ViewModels */,
+				PG0300000000000000000008 /* Views */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000004 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000001 /* PortGateApp.swift */,
+				PG0200000000000000000002 /* AppDelegate.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000005 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000003 /* ProtocolModels.swift */,
+				PG0200000000000000000004 /* DraftModels.swift */,
+				PG0200000000000000000005 /* NotificationManager.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000006 /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000006 /* PortGateFFIBridge.swift */,
+				PG0200000000000000000007 /* LocalTargetProber.swift */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000007 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000008 /* PortGateViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		PG0300000000000000000008 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000009 /* MainWindowView.swift */,
+				PG020000000000000000000A /* IdentityHeaderView.swift */,
+				PG020000000000000000000B /* SessionLifetimeBarView.swift */,
+				PG020000000000000000000C /* MappingsTableView.swift */,
+				PG020000000000000000000D /* DiagnosticsLogPanelView.swift */,
+				PG020000000000000000000E /* MenuBarContentView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		PG030000000000000000000A /* PortGateTests */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000011 /* ProtocolDecodingTests.swift */,
+				PG0200000000000000000012 /* ValidationAndFormattingTests.swift */,
+				PG0200000000000000000013 /* ViewModelLogicTests.swift */,
+				PG0200000000000000000014 /* FFIBridgeIntegrationTests.swift */,
+				PG0200000000000000000016 /* Info.plist */,
+			);
+			path = PortGateTests;
+			sourceTree = "<group>";
+		};
+		PG030000000000000000000B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				PG0200000000000000000020 /* PortGate.app */,
+				PG0200000000000000000021 /* PortGateTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		PG0500000000000000000001 /* PortGate */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = PG0800000000000000000002 /* Build configuration list for PBXNativeTarget "PortGate" */;
+			buildPhases = (
+				PG0700000000000000000001 /* Sources */,
+				PG0600000000000000000001 /* Frameworks */,
+				PG0700000000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PortGate;
+			productName = PortGate;
+			productReference = PG0200000000000000000020 /* PortGate.app */;
+			productType = "com.apple.product-type.application";
+		};
+		PG0500000000000000000002 /* PortGateTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = PG0800000000000000000003 /* Build configuration list for PBXNativeTarget "PortGateTests" */;
+			buildPhases = (
+				PG0700000000000000000003 /* Sources */,
+				PG0600000000000000000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				PG0A00000000000000000001 /* PBXTargetDependency */,
+			);
+			name = PortGateTests;
+			productName = PortGateTests;
+			productReference = PG0200000000000000000021 /* PortGateTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		PG0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2730;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					PG0500000000000000000001 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					PG0500000000000000000002 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = PG0500000000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = PG0800000000000000000001 /* Build configuration list for PBXProject "PortGate" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				en,
+				Base,
+			);
+			mainGroup = PG0300000000000000000001;
+			productRefGroup = PG030000000000000000000B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				PG0500000000000000000001 /* PortGate */,
+				PG0500000000000000000002 /* PortGateTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		PG0700000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				PG010000000000000000000F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		PG0700000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				PG0100000000000000000001 /* PortGateApp.swift in Sources */,
+				PG0100000000000000000002 /* AppDelegate.swift in Sources */,
+				PG0100000000000000000003 /* ProtocolModels.swift in Sources */,
+				PG0100000000000000000004 /* DraftModels.swift in Sources */,
+				PG0100000000000000000005 /* NotificationManager.swift in Sources */,
+				PG0100000000000000000006 /* PortGateFFIBridge.swift in Sources */,
+				PG0100000000000000000007 /* LocalTargetProber.swift in Sources */,
+				PG0100000000000000000008 /* PortGateViewModel.swift in Sources */,
+				PG0100000000000000000009 /* MainWindowView.swift in Sources */,
+				PG010000000000000000000A /* IdentityHeaderView.swift in Sources */,
+				PG010000000000000000000B /* SessionLifetimeBarView.swift in Sources */,
+				PG010000000000000000000C /* MappingsTableView.swift in Sources */,
+				PG010000000000000000000D /* DiagnosticsLogPanelView.swift in Sources */,
+				PG010000000000000000000E /* MenuBarContentView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		PG0700000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				PG0100000000000000000011 /* ProtocolDecodingTests.swift in Sources */,
+				PG0100000000000000000012 /* ValidationAndFormattingTests.swift in Sources */,
+				PG0100000000000000000013 /* ViewModelLogicTests.swift in Sources */,
+				PG0100000000000000000014 /* FFIBridgeIntegrationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		PG0A00000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = PG0500000000000000000001 /* PortGate */;
+			targetProxy = PG0900000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		PG0810000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.6.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		PG0810000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.6.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		PG0810000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = PortGate/PortGate.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				INFOPLIST_FILE = PortGate/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/ffi",
+					"$(SRCROOT)/../../target/aarch64-apple-darwin/release",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lportgate_client_ffi",
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					SystemConfiguration,
+					"-liconv",
+					"-lm",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.portgate.client;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+			};
+			name = Debug;
+		};
+		PG0810000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = PortGate/PortGate.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				INFOPLIST_FILE = PortGate/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/ffi",
+					"$(SRCROOT)/../../target/aarch64-apple-darwin/release",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lportgate_client_ffi",
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					SystemConfiguration,
+					"-liconv",
+					"-lm",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.portgate.client;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+			};
+			name = Release;
+		};
+		PG0810000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				INFOPLIST_FILE = PortGateTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.portgate.client.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PortGate.app/Contents/MacOS/PortGate";
+			};
+			name = Debug;
+		};
+		PG0810000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				INFOPLIST_FILE = PortGateTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.portgate.client.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../../crates/client-ffi/include",
+				);
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PortGate.app/Contents/MacOS/PortGate";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		PG0800000000000000000001 /* Build configuration list for PBXProject "PortGate" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				PG0810000000000000000001 /* Debug */,
+				PG0810000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		PG0800000000000000000002 /* Build configuration list for PBXNativeTarget "PortGate" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				PG0810000000000000000003 /* Debug */,
+				PG0810000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		PG0800000000000000000003 /* Build configuration list for PBXNativeTarget "PortGateTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				PG0810000000000000000005 /* Debug */,
+				PG0810000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = PG0000000000000000000001 /* Project object */;
+}
