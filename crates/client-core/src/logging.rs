@@ -288,10 +288,15 @@ pub fn export_offline_logs_zip(
     let logs_dir = config_dir.join(LOGS_SUBDIR);
     let sanitizer = LogSanitizer::new();
 
-    // Register current bootstrap secret if present so offline exports are guaranteed sanitized.
-    if let Ok(raw) = fs::read(config_dir.join(crate::config::STORED_BOOTSTRAP_FILENAME)) {
-        if let Ok(cfg) = serde_json::from_slice::<portgate_protocol::BootstrapConfig>(&raw) {
-            sanitizer.register_secret(&cfg.identity_secret);
+    // Register current bootstrap secret(s) if present so offline exports are guaranteed sanitized.
+    for filename in [
+        crate::config::STORED_BOOTSTRAP_FILENAME,
+        crate::config::BOOTSTRAP_HINT_FILENAME,
+    ] {
+        if let Ok(raw) = fs::read(config_dir.join(filename)) {
+            if let Ok(cfg) = serde_json::from_slice::<portgate_protocol::BootstrapConfig>(&raw) {
+                sanitizer.register_secret(&cfg.identity_secret);
+            }
         }
     }
 
