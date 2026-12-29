@@ -5,6 +5,20 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-29
+
+### Added
+- **Tunnel Transport Engine (`portgate-transport`, Wave 1A)**:
+  - Implemented pure-Rust `ring` TLS 1.3 ALPN multiplexing (`portgate-tunnel/1`, `h2`, `http/1.1`), self-signed certificate generation, and constant-time DER SHA-256 certificate pinning.
+  - Implemented unified `TunnelSession` / `TunnelStream` over Yamux-over-TLS and QUIC (`quinn`), with prioritized Stream #0 `ControlChannel` preventing heartbeat starvation under heavy concurrent traffic.
+  - Implemented QUIC server/client endpoints with strict 1.5s automatic fallback to TCP TLS 1.3 + Yamux, TCP bidirectional relay with shared `TokenBucket` rate limiting and atomic `TrafficCounter` / RAII connection guards, and UDP 8-byte compact framing over QUIC Datagram or TLS `0x20` fallback stream with bounded 2048-entry LRU/TTL NAT tables and 1350-byte payload cap.
+- **Server Core Domain & Storage Kernel (`portgate-server`, Wave 1B)**:
+  - Implemented SQLite WAL data access layer and all 6 atomic transaction boundaries across all 11 business tables.
+  - Implemented Argon2id admin authentication with failed-attempt lockout and CSRF protection, HMAC-derived zero-plaintext-storage identity secrets with rotation detection (`IDENTITY_SECRET_ROTATED`), multi-session orchestration (`(identity_id, instance_id)` resume & quota isolation), incremental mapping diff & dual `auto`/`manual` approval matrix, TOCTOU-free pre-bind port pool with stickiness and cooldown isolation, lock-free 3-tier CIDR whitelist (`ArcSwap`), and seconds-precision expiration fuser + 60s restart grace recovery.
+  - Implemented lock-free offline GeoIP resolver (embedded valid compressed MaxMindDB country database + hot-swappable city DB + LAN detection), async batched redacted audit logger, in-memory zero-tamper signed ZIP packer, and burn-after-read Linux one-time bootstrap token service.
+- **Admin Web Console (`web/`, Wave 1C)**:
+  - Built React + TypeScript + Tailwind CSS + shadcn/ui admin platform with setup/login, global singleton SSE real-time event fusion, interactive 100% offline vector topology map (clustering, LAN bucket, detail drawer), approval center with delta diff highlighting, identity management & package downloads, 3-tier session/mapping/CIDR whitelist views, port pool leases, audit logs, and system settings.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
