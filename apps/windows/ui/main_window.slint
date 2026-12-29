@@ -1,0 +1,1082 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct MappingRowItem {
+    local-rule-id: string,
+    protocol: string,
+    is-udp: bool,
+    target-ip: string,
+    target-port: string,
+    remark: string,
+    public-addr: string,
+    has-public-addr: bool,
+    status-label: string,
+    status-tone: int,
+    probe-label: string,
+    probe-tone: int,
+    traffic-label: string,
+    note-text: string,
+    note-is-error: bool,
+    is-dirty: bool,
+}
+
+export struct LogRowItem {
+    timestamp: string,
+    level: string,
+    level-tone: int,
+    module: string,
+    message: string,
+}
+
+component TonePill inherits Rectangle {
+    in property <string> label;
+    in property <int> tone: 0; // 0=neutral, 1=success, 2=warning, 3=danger, 4=info
+    in property <length> font-size: 11px;
+
+    height: 22px;
+    border-radius: 11px;
+    background: tone == 1 ? #dcfce7
+              : tone == 2 ? #fef3c7
+              : tone == 3 ? #fee2e2
+              : tone == 4 ? #dbeafe
+              : #e2e8f0;
+    border-width: 1px;
+    border-color: tone == 1 ? #86efac
+                : tone == 2 ? #fcd34d
+                : tone == 3 ? #fca5a5
+                : tone == 4 ? #93c5fd
+                : #cbd5e1;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: root.font-size;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: tone == 1 ? #166534
+                 : tone == 2 ? #92400e
+                 : tone == 3 ? #991b1b
+                 : tone == 4 ? #1e40af
+                 : #334155;
+        }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <int> variant: 0; // 0=secondary, 1=primary, 2=danger, 3=warning, 4=ghost
+    in property <bool> enabled: true;
+    in property <length> btn-height: 30px;
+    in property <length> pad-h: 12px;
+    callback clicked();
+
+    height: btn-height;
+    border-radius: 6px;
+    opacity: enabled ? 1.0 : 0.48;
+    border-width: 1px;
+
+    border-color: variant == 1 ? #1d4ed8
+                : variant == 2 ? #b91c1c
+                : variant == 3 ? #d97706
+                : variant == 4 ? transparent
+                : #cbd5e1;
+
+    background: !enabled ? (variant == 1 ? #93c5fd : #e2e8f0)
+              : ta.pressed ? (
+                    variant == 1 ? #1e40af
+                  : variant == 2 ? #991b1b
+                  : variant == 3 ? #b45309
+                  : #cbd5e1
+                )
+              : ta.has-hover ? (
+                    variant == 1 ? #1d4ed8
+                  : variant == 2 ? #dc2626
+                  : variant == 3 ? #d97706
+                  : #f1f5f9
+                )
+              : (
+                    variant == 1 ? #2563eb
+                  : variant == 2 ? #ef4444
+                  : variant == 3 ? #f59e0b
+                  : variant == 4 ? transparent
+                  : #ffffff
+                );
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.pad-h;
+        padding-right: root.pad-h;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: (variant == 1 || variant == 2 || variant == 3) ? #ffffff : #1e293b;
+        }
+    }
+}
+
+component PresetChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: selected ? #2563eb : #cbd5e1;
+    background: selected ? #eff6ff : (ta.has-hover ? #f8fafc : #ffffff);
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: selected ? 700 : 500;
+            vertical-alignment: center;
+            color: selected ? #1d4ed8 : #334155;
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "PortGate — 受控内网穿透客户端";
+    min-width: 980px;
+    min-height: 680px;
+    preferred-width: 1120px;
+    preferred-height: 760px;
+    background: #f4f6f9;
+
+    // App & Banner state
+    in property <string> app-version: "v0.6.0";
+    in property <string> banner-text: "";
+    in property <int> banner-tone: 0; // 0=none, 1=info, 2=success, 3=warning, 4=error
+
+    // Section 1: Identity & Connection Bar
+    in property <bool> identity-loaded: false;
+    in property <string> identity-name: "未导入标识配置";
+    in property <string> server-addr: "--";
+    in property <string> approval-mode-label: "待握手";
+    in property <int> approval-mode-tone: 0;
+    in property <string> connection-label: "未连接";
+    in property <int> connection-tone: 0; // 0=gray, 1=blue, 2=green, 3=amber, 4=red
+    in property <string> transport-label: "--";
+    in property <string> rtt-label: "--";
+    in-out property <string> session-remark: "";
+    in property <bool> is-connected-or-active: false;
+    in property <string> primary-action-label: "连接";
+    in property <bool> can-primary-action: false;
+    in property <string> last-error-text: "";
+
+    // Section 2: Unified Session TTL & Renewal Bar
+    in property <bool> session-running: false;
+    in property <bool> session-terminated: false;
+    in property <int> selected-preset: 3; // 0=30m, 1=1h, 2=2h, 3=4h, 4=8h, 5=custom
+    in-out property <string> custom-minutes: "90";
+    in property <string> duration-hint: "默认 4h（服务端按标识配额裁决）";
+    in property <string> remaining-label: "--:--:--";
+    in property <float> ttl-progress: 0.0;
+    in property <bool> expiring-soon: false;
+    in property <string> session-status-label: "未启动";
+    in property <int> session-status-tone: 0;
+    in property <string> pending-approval-label: "";
+    in property <bool> can-renew: false;
+    in property <string> terminate-title: "";
+    in property <string> terminate-detail: "";
+    in property <bool> can-reactivate: false;
+
+    // Section 3: Socket Mapping Worksheet
+    in property <[MappingRowItem]> mappings: [];
+    in property <string> quota-label: "已配置 0 条映射";
+    in property <bool> has-unsaved-changes: false;
+    in property <bool> has-public-addrs: false;
+    in property <bool> can-apply-changes: false;
+    in property <bool> is-probing-all: false;
+
+    // Section 4: Collapsible Diagnostic Logs
+    in property <bool> logs-expanded: false;
+    in property <int> log-filter: 0; // 0=ALL, 1=INFO, 2=WARN, 3=ERROR
+    in property <string> logs-count-label: "0 条";
+    in property <int> log-warn-count: 0;
+    in property <int> log-error-count: 0;
+    in property <[LogRowItem]> logs: [];
+
+    // Callbacks
+    callback import-bootstrap-clicked();
+    callback primary-connect-clicked();
+    callback reactivate-clicked();
+    callback session-remark-changed(string);
+    callback preset-selected(int);
+    callback custom-minutes-changed(string);
+    callback renew-clicked(int);
+    callback add-mapping-clicked();
+    callback probe-all-clicked();
+    callback copy-manifest-clicked();
+    callback apply-changes-clicked();
+    callback mapping-protocol-toggled(int);
+    callback mapping-ip-changed(int, string);
+    callback mapping-port-changed(int, string);
+    callback mapping-remark-changed(int, string);
+    callback mapping-probe-clicked(int);
+    callback mapping-copy-public-clicked(int);
+    callback mapping-remove-clicked(int);
+    callback toggle-logs-clicked();
+    callback log-filter-selected(int);
+    callback export-logs-clicked();
+    callback dismiss-banner-clicked();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        // Global notification banner (copy feedback, validation error, minimize-to-tray hint, etc.)
+        if root.banner-tone > 0 && root.banner-text != "": Rectangle {
+            height: 36px;
+            border-radius: 8px;
+            border-width: 1px;
+            background: root.banner-tone == 2 ? #dcfce7
+                      : root.banner-tone == 3 ? #fef3c7
+                      : root.banner-tone == 4 ? #fee2e2
+                      : #eff6ff;
+            border-color: root.banner-tone == 2 ? #86efac
+                        : root.banner-tone == 3 ? #fcd34d
+                        : root.banner-tone == 4 ? #fca5a5
+                        : #bfdbfe;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 8px;
+                Text {
+                    text: root.banner-text;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    color: root.banner-tone == 2 ? #166534
+                         : root.banner-tone == 3 ? #92400e
+                         : root.banner-tone == 4 ? #991b1b
+                         : #1e40af;
+                }
+                ActionButton {
+                    label: "关闭";
+                    variant: 4;
+                    btn-height: 24px;
+                    pad-h: 8px;
+                    clicked => { root.dismiss-banner-clicked(); }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Section 1: 顶部身份与连接状态栏
+        // =====================================================================
+        Rectangle {
+            background: #ffffff;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #e2e8f0;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    // Brand & Identity Info
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: #2563eb;
+                            Text {
+                                text: "PG";
+                                color: #ffffff;
+                                font-size: 13px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: root.identity-name;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    color: root.identity-loaded ? #0f172a : #dc2626;
+                                    vertical-alignment: center;
+                                }
+                                TonePill {
+                                    label: root.approval-mode-label;
+                                    tone: root.approval-mode-tone;
+                                }
+                                Text {
+                                    text: root.app-version;
+                                    font-size: 11px;
+                                    color: #94a3b8;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Text {
+                                text: "服务端：" + root.server-addr;
+                                font-size: 11px;
+                                color: #64748b;
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Connection telemetry strip
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 6px;
+                        background: #f8fafc;
+                        border-width: 1px;
+                        border-color: #e2e8f0;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            alignment: center;
+
+                            // Status LED + label
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    border-radius: 5px;
+                                    y: (parent.height - self.height) / 2;
+                                    background: root.connection-tone == 2 ? #22c55e
+                                              : root.connection-tone == 1 ? #3b82f6
+                                              : root.connection-tone == 3 ? #f59e0b
+                                              : root.connection-tone == 4 ? #ef4444
+                                              : #94a3b8;
+                                }
+                                Text {
+                                    text: root.connection-label;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: #0f172a;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle { width: 1px; height: 16px; background: #cbd5e1; y: (parent.height - self.height) / 2; }
+
+                            Text {
+                                text: "通道: " + root.transport-label;
+                                font-size: 12px;
+                                color: #475569;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle { width: 1px; height: 16px; background: #cbd5e1; y: (parent.height - self.height) / 2; }
+
+                            Text {
+                                text: "RTT: " + root.rtt-label;
+                                font-size: 12px;
+                                color: #475569;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Primary actions
+                    ActionButton {
+                        label: "导入引导配置";
+                        variant: 0;
+                        btn-height: 32px;
+                        clicked => { root.import-bootstrap-clicked(); }
+                    }
+
+                    ActionButton {
+                        label: root.primary-action-label;
+                        variant: root.is-connected-or-active ? 2 : 1;
+                        enabled: root.can-primary-action;
+                        btn-height: 32px;
+                        pad-h: 16px;
+                        clicked => { root.primary-connect-clicked(); }
+                    }
+                }
+
+                // Session remark & last error row
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    Text {
+                        text: "会话备注";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #475569;
+                        vertical-alignment: center;
+                    }
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        placeholder-text: "可选：填写本次现场设备/作业用途（最多 128 字符）";
+                        text <=> root.session-remark;
+                        edited(val) => { root.session-remark-changed(val); }
+                    }
+
+                    if root.last-error-text != "": TonePill {
+                        label: root.last-error-text;
+                        tone: 3;
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Section 2: 会话统一有效期与续期栏
+        // =====================================================================
+        Rectangle {
+            background: root.session-terminated ? #fef2f2
+                      : root.expiring-soon ? #fffbeb
+                      : #ffffff;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: root.session-terminated ? #fca5a5
+                        : root.expiring-soon ? #f59e0b
+                        : #e2e8f0;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                // Terminated / Expired Banner
+                if root.session-terminated: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: root.terminate-title;
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: #991b1b;
+                        }
+                        if root.terminate-detail != "": Text {
+                            text: root.terminate-detail;
+                            font-size: 12px;
+                            color: #7f1d1d;
+                        }
+                    }
+
+                    if root.can-reactivate: ActionButton {
+                        label: "一键重新连接激活";
+                        variant: 1;
+                        btn-height: 32px;
+                        pad-h: 16px;
+                        clicked => { root.reactivate-clicked(); }
+                    }
+                }
+
+                // Active / Pending Running Session TTL Bar
+                if root.session-running: VerticalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: stretch;
+
+                        Text {
+                            text: "会话统一有效期";
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: #0f172a;
+                            vertical-alignment: center;
+                        }
+
+                        TonePill {
+                            label: root.session-status-label;
+                            tone: root.session-status-tone;
+                        }
+
+                        if root.pending-approval-label != "": TonePill {
+                            label: root.pending-approval-label;
+                            tone: 2;
+                        }
+
+                        if root.expiring-soon: TonePill {
+                            label: "临近到期（≤15分钟），请尽快续期";
+                            tone: 3;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: "剩余 " + root.remaining-label;
+                            font-size: 16px;
+                            font-weight: 800;
+                            color: root.expiring-soon ? #dc2626 : #1d4ed8;
+                            vertical-alignment: center;
+                        }
+
+                        ActionButton {
+                            label: "+30m";
+                            variant: 0;
+                            enabled: root.can-renew;
+                            btn-height: 28px;
+                            pad-h: 10px;
+                            clicked => { root.renew-clicked(30); }
+                        }
+
+                        ActionButton {
+                            label: "续期 +1h";
+                            variant: root.expiring-soon ? 3 : 1;
+                            enabled: root.can-renew;
+                            btn-height: 28px;
+                            pad-h: 12px;
+                            clicked => { root.renew-clicked(60); }
+                        }
+
+                        ActionButton {
+                            label: "+2h";
+                            variant: 0;
+                            enabled: root.can-renew;
+                            btn-height: 28px;
+                            pad-h: 10px;
+                            clicked => { root.renew-clicked(120); }
+                        }
+                    }
+
+                    // Remaining Progress Bar
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #e2e8f0;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0;
+                            y: 0;
+                            height: parent.height;
+                            width: parent.width * max(0.0, min(1.0, root.ttl-progress));
+                            border-radius: 4px;
+                            background: root.expiring-soon ? #f59e0b : #2563eb;
+                        }
+                    }
+                }
+
+                // Pre-connect / Re-activation Duration Selector
+                if !root.session-running: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: stretch;
+
+                    Text {
+                        text: "期望会话时长";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: #0f172a;
+                        vertical-alignment: center;
+                    }
+
+                    PresetChip { label: "30m"; selected: root.selected-preset == 0; clicked => { root.preset-selected(0); } }
+                    PresetChip { label: "1h"; selected: root.selected-preset == 1; clicked => { root.preset-selected(1); } }
+                    PresetChip { label: "2h"; selected: root.selected-preset == 2; clicked => { root.preset-selected(2); } }
+                    PresetChip { label: "4h"; selected: root.selected-preset == 3; clicked => { root.preset-selected(3); } }
+                    PresetChip { label: "8h"; selected: root.selected-preset == 4; clicked => { root.preset-selected(4); } }
+                    PresetChip { label: "自定义"; selected: root.selected-preset == 5; clicked => { root.preset-selected(5); } }
+
+                    if root.selected-preset == 5: HorizontalLayout {
+                        spacing: 4px;
+                        LineEdit {
+                            width: 72px;
+                            height: 26px;
+                            placeholder-text: "分钟";
+                            text <=> root.custom-minutes;
+                            edited(val) => { root.custom-minutes-changed(val); }
+                        }
+                        Text {
+                            text: "分钟";
+                            font-size: 12px;
+                            color: #475569;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.duration-hint;
+                        font-size: 11px;
+                        color: #64748b;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Section 3: 多组 Socket 映射工作表
+        // =====================================================================
+        Rectangle {
+            vertical-stretch: 1;
+            background: #ffffff;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #e2e8f0;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                // Toolbar
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: stretch;
+
+                    Text {
+                        text: "Socket 映射工作表";
+                        font-size: 14px;
+                        font-weight: 700;
+                        color: #0f172a;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: root.quota-label;
+                        font-size: 11px;
+                        color: #64748b;
+                        vertical-alignment: center;
+                    }
+
+                    if root.has-unsaved-changes: TonePill {
+                        label: "有未应用变更";
+                        tone: 2;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    ActionButton {
+                        label: "+ 新增规则";
+                        variant: 0;
+                        btn-height: 28px;
+                        clicked => { root.add-mapping-clicked(); }
+                    }
+
+                    ActionButton {
+                        label: root.is-probing-all ? "预检中..." : "全部预检";
+                        variant: 0;
+                        enabled: !root.is-probing-all && root.mappings.length > 0;
+                        btn-height: 28px;
+                        clicked => { root.probe-all-clicked(); }
+                    }
+
+                    ActionButton {
+                        label: "一键复制公网清单";
+                        variant: 0;
+                        enabled: root.has-public-addrs;
+                        btn-height: 28px;
+                        clicked => { root.copy-manifest-clicked(); }
+                    }
+
+                    ActionButton {
+                        label: "应用变更（热更新）";
+                        variant: root.has-unsaved-changes ? 1 : 0;
+                        enabled: root.can-apply-changes;
+                        btn-height: 28px;
+                        clicked => { root.apply-changes-clicked(); }
+                    }
+                }
+
+                // Table Column Header
+                Rectangle {
+                    height: 28px;
+                    border-radius: 4px;
+                    background: #f8fafc;
+                    border-width: 1px;
+                    border-color: #e2e8f0;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Text { text: "协议"; width: 56px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "内网目标 IP"; width: 146px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "端口"; width: 68px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "备注"; horizontal-stretch: 1; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "连通预检"; width: 142px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "公网地址回显"; width: 204px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "状态与流量"; width: 184px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                        Text { text: "操作"; width: 52px; font-size: 11px; font-weight: 700; color: #475569; vertical-alignment: center; }
+                    }
+                }
+
+                // Empty State
+                if root.mappings.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 6px;
+                    background: #f8fafc;
+                    border-width: 1px;
+                    border-color: #e2e8f0;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: "尚未配置内网 Socket 映射规则";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: #475569;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "点击右上角「+ 新增规则」添加本机或局域网 TCP / UDP 目标（仅支持 IP 字面量）";
+                            font-size: 12px;
+                            color: #64748b;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                // Scrollable Mapping Rows
+                if root.mappings.length > 0: ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 6px;
+
+                        for row[idx] in root.mappings: Rectangle {
+                            border-radius: 6px;
+                            border-width: 1px;
+                            background: row.note-is-error ? #fff5f5
+                                      : row.is-dirty ? #fefce8
+                                      : #ffffff;
+                            border-color: row.note-is-error ? #fca5a5
+                                        : row.is-dirty ? #fde047
+                                        : #e2e8f0;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 5px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: stretch;
+
+                                    // Protocol Toggle
+                                    ActionButton {
+                                        width: 56px;
+                                        btn-height: 28px;
+                                        pad-h: 6px;
+                                        label: row.protocol;
+                                        variant: row.is-udp ? 3 : 1;
+                                        clicked => { root.mapping-protocol-toggled(idx); }
+                                    }
+
+                                    // Target IP
+                                    LineEdit {
+                                        width: 146px;
+                                        height: 28px;
+                                        placeholder-text: "192.168.1.50";
+                                        text: row.target-ip;
+                                        edited(val) => { root.mapping-ip-changed(idx, val); }
+                                    }
+
+                                    // Target Port
+                                    LineEdit {
+                                        width: 68px;
+                                        height: 28px;
+                                        placeholder-text: "22";
+                                        text: row.target-port;
+                                        edited(val) => { root.mapping-port-changed(idx, val); }
+                                    }
+
+                                    // Remark
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        height: 28px;
+                                        placeholder-text: "用途备注";
+                                        text: row.remark;
+                                        edited(val) => { root.mapping-remark-changed(idx, val); }
+                                    }
+
+                                    // Inline Connectivity Probe button + LED/RTT
+                                    HorizontalLayout {
+                                        width: 142px;
+                                        spacing: 5px;
+                                        alignment: start;
+
+                                        ActionButton {
+                                            label: "预检";
+                                            variant: 0;
+                                            btn-height: 26px;
+                                            pad-h: 8px;
+                                            enabled: row.probe-tone != 3;
+                                            clicked => { root.mapping-probe-clicked(idx); }
+                                        }
+
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            y: (parent.height - self.height) / 2;
+                                            background: row.probe-tone == 1 ? #22c55e
+                                                      : row.probe-tone == 2 ? #ef4444
+                                                      : row.probe-tone == 3 ? #3b82f6
+                                                      : #cbd5e1;
+                                        }
+
+                                        Text {
+                                            text: row.probe-label;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                            color: row.probe-tone == 1 ? #166534
+                                                 : row.probe-tone == 2 ? #b91c1c
+                                                 : #64748b;
+                                        }
+                                    }
+
+                                    // Public Address & Copy
+                                    HorizontalLayout {
+                                        width: 204px;
+                                        spacing: 4px;
+                                        alignment: start;
+
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 28px;
+                                            border-radius: 4px;
+                                            background: row.has-public-addr ? #eff6ff : #f8fafc;
+                                            border-width: 1px;
+                                            border-color: row.has-public-addr ? #bfdbfe : #e2e8f0;
+
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                Text {
+                                                    text: row.public-addr;
+                                                    font-size: 11px;
+                                                    font-weight: row.has-public-addr ? 600 : 400;
+                                                    color: row.has-public-addr ? #1e40af : #94a3b8;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        ActionButton {
+                                            label: "复制";
+                                            variant: 0;
+                                            btn-height: 28px;
+                                            pad-h: 8px;
+                                            enabled: row.has-public-addr;
+                                            clicked => { root.mapping-copy-public-clicked(idx); }
+                                        }
+                                    }
+
+                                    // Status & Traffic
+                                    VerticalLayout {
+                                        width: 184px;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            alignment: start;
+                                            TonePill {
+                                                label: row.status-label;
+                                                tone: row.status-tone;
+                                                font-size: 10px;
+                                            }
+                                            if row.is-dirty: TonePill {
+                                                label: "待应用";
+                                                tone: 2;
+                                                font-size: 10px;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: row.traffic-label;
+                                            font-size: 10px;
+                                            color: #64748b;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    // Delete Button
+                                    ActionButton {
+                                        width: 52px;
+                                        label: "删除";
+                                        variant: 0;
+                                        btn-height: 28px;
+                                        pad-h: 6px;
+                                        clicked => { root.mapping-remove-clicked(idx); }
+                                    }
+                                }
+
+                                // Optional Approval Decision Note / Probe Error / Validation Error Line
+                                if row.note-text != "": Text {
+                                    text: row.note-text;
+                                    font-size: 11px;
+                                    color: row.note-is-error ? #b91c1c : #475569;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // Section 4: 底部可折叠诊断日志面板
+        // =====================================================================
+        Rectangle {
+            background: #ffffff;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #e2e8f0;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: stretch;
+
+                    ActionButton {
+                        label: root.logs-expanded ? "▾ 诊断日志" : "▸ 诊断日志";
+                        variant: 0;
+                        btn-height: 26px;
+                        pad-h: 10px;
+                        clicked => { root.toggle-logs-clicked(); }
+                    }
+
+                    Text {
+                        text: root.logs-count-label;
+                        font-size: 11px;
+                        color: #64748b;
+                        vertical-alignment: center;
+                    }
+
+                    if root.log-warn-count > 0: TonePill {
+                        label: "WARN " + root.log-warn-count;
+                        tone: 2;
+                    }
+
+                    if root.log-error-count > 0: TonePill {
+                        label: "ERROR " + root.log-error-count;
+                        tone: 3;
+                    }
+
+                    if root.logs-expanded: HorizontalLayout {
+                        spacing: 4px;
+                        PresetChip { label: "全部"; selected: root.log-filter == 0; clicked => { root.log-filter-selected(0); } }
+                        PresetChip { label: "INFO"; selected: root.log-filter == 1; clicked => { root.log-filter-selected(1); } }
+                        PresetChip { label: "WARN"; selected: root.log-filter == 2; clicked => { root.log-filter-selected(2); } }
+                        PresetChip { label: "ERROR"; selected: root.log-filter == 3; clicked => { root.log-filter-selected(3); } }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    ActionButton {
+                        label: "导出诊断日志 (.zip)";
+                        variant: 0;
+                        btn-height: 26px;
+                        clicked => { root.export-logs-clicked(); }
+                    }
+                }
+
+                if root.logs-expanded: Rectangle {
+                    height: 168px;
+                    border-radius: 6px;
+                    background: #0f172a;
+                    border-width: 1px;
+                    border-color: #1e293b;
+
+                    if root.logs.length == 0: Text {
+                        text: "暂无符合筛选条件的日志记录（所有敏感凭证均已自动脱敏）";
+                        color: #64748b;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    if root.logs.length > 0: ScrollView {
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 8px;
+                            spacing: 3px;
+
+                            for entry in root.logs: HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: entry.timestamp;
+                                    width: 66px;
+                                    font-size: 11px;
+                                    color: #64748b;
+                                }
+                                Text {
+                                    text: entry.level;
+                                    width: 44px;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: entry.level-tone == 2 ? #f87171
+                                         : entry.level-tone == 1 ? #fbbf24
+                                         : #60a5fa;
+                                }
+                                Text {
+                                    text: "[" + entry.module + "]";
+                                    width: 90px;
+                                    font-size: 11px;
+                                    color: #94a3b8;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: entry.message;
+                                    horizontal-stretch: 1;
+                                    font-size: 11px;
+                                    color: #e2e8f0;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
