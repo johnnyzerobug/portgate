@@ -28,7 +28,8 @@ pub use mux::{
     classify_incoming_data_stream, ControlChannel, ControlPriorityGate, ControlReceiver,
     ControlSender, ControlWriteGuard, IncomingDataStream, TunnelReadHalf, TunnelRole,
     TunnelSession, TunnelStream, TunnelWriteHalf, YamuxOptions, DEFAULT_CONNECTION_RECEIVE_WINDOW,
-    DEFAULT_STREAM_RECEIVE_WINDOW, DEFAULT_YAMUX_MAX_STREAMS, DEFAULT_YAMUX_SPLIT_SEND_SIZE,
+    DEFAULT_CONTROL_DRAIN_TIMEOUT, DEFAULT_STREAM_RECEIVE_WINDOW, DEFAULT_YAMUX_MAX_STREAMS,
+    DEFAULT_YAMUX_SPLIT_SEND_SIZE,
 };
 pub use quic::{
     build_quic_client_config, build_quic_server_config, build_quic_transport_config, connect_quic,

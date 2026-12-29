@@ -9,7 +9,9 @@ use portgate_protocol::{
     ControlFrame, ControlMessage, ErrorCode, HelloResp, Pong, ProtocolCodecError, ProtocolError,
     RenewSessionResp, RenewSessionResult, SyncMappingsResp, SyncMappingsResult,
 };
-use portgate_transport::{ControlChannel, TransportError, TunnelSession};
+use portgate_transport::{
+    ControlChannel, TransportError, TunnelSession, DEFAULT_CONTROL_DRAIN_TIMEOUT,
+};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -92,7 +94,9 @@ pub async fn handle_tunnel_session(
                     }),
                 ))
                 .await;
-            let _ = tunnel.close().await;
+            let _ = tunnel
+                .close_after_control_drain(&control_tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+                .await;
             return;
         }
         Ok(Ok(None)) => {
@@ -111,7 +115,9 @@ pub async fn handle_tunnel_session(
                     }),
                 ))
                 .await;
-            let _ = tunnel.close().await;
+            let _ = tunnel
+                .close_after_control_drain(&control_tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+                .await;
             return;
         }
         Ok(Err(err)) => {
@@ -166,12 +172,14 @@ pub async fn handle_tunnel_session(
 
     if !hello_resp.accepted {
         let _ = control_tx
-            .send_frame(ControlFrame::new(
+            .send_priority_frame(ControlFrame::new(
                 hello_req_id,
                 ControlMessage::HelloResp(hello_resp),
             ))
             .await;
-        let _ = tunnel.close().await;
+        let _ = tunnel
+            .close_after_control_drain(&control_tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+            .await;
         return;
     }
 
@@ -209,6 +217,7 @@ pub async fn handle_tunnel_session(
     // Step 4: Main bidirectional control loop with 35s idle timeout.
     let mut gracefully_closed = false;
     let mut terminated_by_server = false;
+    let mut drain_control_before_close = false;
     let idle_sleep = tokio::time::sleep(idle_timeout);
     tokio::pin!(idle_sleep);
 
@@ -227,6 +236,7 @@ pub async fn handle_tunnel_session(
                             ))
                             .await;
                         terminated_by_server = true;
+                        drain_control_before_close = true;
                         break;
                     }
                     Some(msg) => {
@@ -236,8 +246,10 @@ pub async fn handle_tunnel_session(
                         }
                     }
                     None => {
-                        // Control sender was dropped by RuntimeRegistry (either terminated or superseded by reconnect).
+                        // Control sender was dropped by RuntimeRegistry (either terminated, e.g. right
+                        // after pushing StateSnapshotPush(Rejected), or superseded by reconnect).
                         terminated_by_server = true;
+                        drain_control_before_close = true;
                         break;
                     }
                 }
@@ -256,6 +268,9 @@ pub async fn handle_tunnel_session(
                             &mut gracefully_closed,
                         ).await;
                         if !continue_loop {
+                            if gracefully_closed {
+                                drain_control_before_close = true;
+                            }
                             break;
                         }
                     }
@@ -275,6 +290,7 @@ pub async fn handle_tunnel_session(
                                 }),
                             ))
                             .await;
+                        drain_control_before_close = true;
                         break;
                     }
                     Err(err) => {
@@ -304,7 +320,13 @@ pub async fn handle_tunnel_session(
         cleanup_unexpected_disconnect(&orchestrator, &data_plane, &session_id, &live).await;
     }
 
-    let _ = tunnel.close().await;
+    if drain_control_before_close {
+        let _ = tunnel
+            .close_after_control_drain(&control_tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+            .await;
+    } else {
+        let _ = tunnel.close().await;
+    }
     debug!(
         session_id = %session_id,
         gracefully_closed,

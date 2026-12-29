@@ -1340,3 +1340,153 @@ async fn udp_flood_5000_plus_random_sources_bounded_at_2048_and_ttl_zeroes() {
     server_session.close().await.unwrap();
     endpoint.close();
 }
+
+// ============================================================================
+// DEF-001 Regression: QUIC & Yamux `close_after_control_drain` Zero Frame Loss
+// ============================================================================
+
+#[tokio::test]
+async fn quic_and_yamux_close_after_control_drain_delivers_terminal_frames_reliably() {
+    use portgate_protocol::{ErrorCode, ProtocolError, SessionTerminatePush, TerminateReason};
+    use portgate_transport::DEFAULT_CONTROL_DRAIN_TIMEOUT;
+
+    // 1. QUIC: 20 consecutive terminal-frame + immediate close_after_control_drain cycles.
+    for iter in 0..20u32 {
+        let (client_session, server_session, endpoint) = setup_quic_pair().await;
+
+        let server_task = tokio::spawn(async move {
+            let ctl = server_session.accept_control_channel().await.unwrap();
+            let (tx, mut rx) = ctl.split();
+            let req = rx.recv_frame().await.unwrap().expect("client ping");
+            assert_eq!(req.request_id, iter + 1);
+
+            let frame = if iter % 2 == 0 {
+                ControlFrame::new(
+                    0,
+                    ControlMessage::SessionTerminatePush(SessionTerminatePush {
+                        reason_code: TerminateReason::SecretRotated,
+                        message: format!("rotated-{iter}"),
+                        allow_reconnect: false,
+                    }),
+                )
+            } else {
+                ControlFrame::new(
+                    req.request_id,
+                    ControlMessage::ProtocolError(ProtocolError {
+                        error_code: ErrorCode::IdentitySecretRotated,
+                        message: format!("rejected-{iter}"),
+                    }),
+                )
+            };
+            tx.send_priority_frame(frame).await.unwrap();
+            server_session
+                .close_after_control_drain(&tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+                .await
+                .unwrap();
+        });
+
+        let mut client_ctl = client_session.open_control_channel().await.unwrap();
+        client_ctl
+            .send_frame(ControlFrame::new(
+                iter + 1,
+                ControlMessage::Ping(Ping {
+                    client_ts_ms: u64::from(iter),
+                }),
+            ))
+            .await
+            .unwrap();
+
+        let received = tokio::time::timeout(Duration::from_secs(3), client_ctl.recv_frame())
+            .await
+            .unwrap_or_else(|_| panic!("QUIC iter {iter}: timed out waiting for terminal frame"))
+            .unwrap_or_else(|e| panic!("QUIC iter {iter}: recv_frame error before terminal frame: {e}"))
+            .unwrap_or_else(|| panic!("QUIC iter {iter}: unexpected EOF before terminal frame"));
+
+        if iter % 2 == 0 {
+            match received.message {
+                ControlMessage::SessionTerminatePush(term) => {
+                    assert_eq!(term.reason_code, TerminateReason::SecretRotated);
+                    assert!(!term.allow_reconnect);
+                    assert_eq!(term.message, format!("rotated-{iter}"));
+                }
+                other => panic!("QUIC iter {iter}: expected SessionTerminatePush, got {other:?}"),
+            }
+        } else {
+            match received.message {
+                ControlMessage::ProtocolError(err) => {
+                    assert_eq!(err.error_code, ErrorCode::IdentitySecretRotated);
+                    assert_eq!(err.message, format!("rejected-{iter}"));
+                }
+                other => panic!("QUIC iter {iter}: expected ProtocolError, got {other:?}"),
+            }
+        }
+
+        // Subsequent read must cleanly see EOF (Stream FIN delivered intact).
+        let eof = tokio::time::timeout(Duration::from_secs(3), client_ctl.recv_frame())
+            .await
+            .expect("QUIC EOF timeout");
+        assert!(
+            matches!(eof, Ok(None)),
+            "QUIC iter {iter}: expected clean EOF after terminal frame, got {eof:?}"
+        );
+
+        server_task.await.unwrap();
+        client_session.close().await.unwrap();
+        endpoint.close();
+    }
+
+    // 2. TLS 1.3 + Yamux: 5 consecutive terminal-frame + close_after_control_drain cycles.
+    for iter in 0..5u32 {
+        let (client_session, server_session) = setup_tls_yamux_pair(YamuxOptions::default()).await;
+
+        let server_task = tokio::spawn(async move {
+            let ctl = server_session.accept_control_channel().await.unwrap();
+            let (tx, mut rx) = ctl.split();
+            let req = rx.recv_frame().await.unwrap().expect("yamux client ping");
+            assert_eq!(req.request_id, iter + 1);
+            tx.send_priority_frame(ControlFrame::new(
+                0,
+                ControlMessage::SessionTerminatePush(SessionTerminatePush {
+                    reason_code: TerminateReason::SecretRotated,
+                    message: format!("yamux-rotated-{iter}"),
+                    allow_reconnect: false,
+                }),
+            ))
+            .await
+            .unwrap();
+            server_session
+                .close_after_control_drain(&tx, DEFAULT_CONTROL_DRAIN_TIMEOUT)
+                .await
+                .unwrap();
+        });
+
+        let mut client_ctl = client_session.open_control_channel().await.unwrap();
+        client_ctl
+            .send_frame(ControlFrame::new(
+                iter + 1,
+                ControlMessage::Ping(Ping {
+                    client_ts_ms: u64::from(iter),
+                }),
+            ))
+            .await
+            .unwrap();
+
+        let received = tokio::time::timeout(Duration::from_secs(3), client_ctl.recv_frame())
+            .await
+            .unwrap_or_else(|_| panic!("Yamux iter {iter}: timed out waiting for terminal frame"))
+            .unwrap_or_else(|e| panic!("Yamux iter {iter}: recv_frame error: {e}"))
+            .unwrap_or_else(|| panic!("Yamux iter {iter}: unexpected EOF"));
+
+        match received.message {
+            ControlMessage::SessionTerminatePush(term) => {
+                assert_eq!(term.reason_code, TerminateReason::SecretRotated);
+                assert!(!term.allow_reconnect);
+                assert_eq!(term.message, format!("yamux-rotated-{iter}"));
+            }
+            other => panic!("Yamux iter {iter}: expected SessionTerminatePush, got {other:?}"),
+        }
+
+        server_task.await.unwrap();
+        client_session.close().await.unwrap();
+    }
+}

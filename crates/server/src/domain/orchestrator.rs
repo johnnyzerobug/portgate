@@ -435,6 +435,8 @@ impl TunnelOrchestrator {
                         alloc.port,
                         m.target_ip,
                         m.target_port,
+                        m.bytes_in,
+                        m.bytes_out,
                         alloc.socket,
                     );
                 }
@@ -1017,6 +1019,8 @@ impl TunnelOrchestrator {
                 alloc.port,
                 rec.target_ip,
                 rec.target_port,
+                rec.bytes_in,
+                rec.bytes_out,
                 alloc.socket,
             );
         }
@@ -1032,6 +1036,8 @@ impl TunnelOrchestrator {
                 alloc.port,
                 rec.target_ip,
                 rec.target_port,
+                rec.bytes_in,
+                rec.bytes_out,
                 alloc.socket,
             );
         }
@@ -1047,6 +1053,8 @@ impl TunnelOrchestrator {
                 alloc.port,
                 rec.target_ip,
                 rec.target_port,
+                rec.bytes_in,
+                rec.bytes_out,
                 alloc.socket,
             );
         }
@@ -1970,6 +1978,8 @@ impl TunnelOrchestrator {
                 port,
                 m.target_ip,
                 m.target_port,
+                m.bytes_in,
+                m.bytes_out,
                 alloc.socket,
             );
             self.events.publish(ServerEventKind::MappingUpdated {
@@ -2220,6 +2230,8 @@ impl TunnelOrchestrator {
                 alloc.port,
                 m.target_ip,
                 m.target_port,
+                m.bytes_in,
+                m.bytes_out,
                 alloc.socket,
             );
         }
@@ -2235,6 +2247,8 @@ impl TunnelOrchestrator {
                 alloc.port,
                 rec.target_ip,
                 rec.target_port,
+                rec.bytes_in,
+                rec.bytes_out,
                 alloc.socket,
             );
         }
@@ -2770,6 +2784,8 @@ impl TunnelOrchestrator {
             alloc.port,
             updated.target_ip.clone(),
             updated.target_port,
+            updated.bytes_in,
+            updated.bytes_out,
             alloc.socket,
         );
 

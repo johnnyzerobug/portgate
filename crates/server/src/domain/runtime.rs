@@ -1,7 +1,6 @@
 //! In-memory active session & mapping runtime registry, listener handoff hook,
 //! cancellation tokens, and atomic traffic counters.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -66,6 +65,8 @@ pub struct MappingRuntimeState {
     pub active_conns: AtomicU64,
     pub bytes_in: AtomicU64,
     pub bytes_out: AtomicU64,
+    last_tick_in: AtomicU64,
+    last_tick_out: AtomicU64,
     held_socket: Mutex<Option<BoundSocket>>,
 }
 
@@ -94,6 +95,36 @@ impl MappingRuntimeState {
         target_port: u16,
         session_cancel: &CancellationToken,
     ) -> Self {
+        Self::with_initial_bytes(
+            mapping_id,
+            local_rule_id,
+            mapping_slot,
+            protocol,
+            public_port,
+            target_ip,
+            target_port,
+            0,
+            0,
+            session_cancel,
+        )
+    }
+
+    /// Creates a live runtime state seeded with historical cumulative `(bytes_in, bytes_out)`
+    /// from SQLite so pause/resume and disconnect/reconnect preserve cumulative totals without
+    /// causing a rate spike on the first `traffic.tick`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_initial_bytes(
+        mapping_id: String,
+        local_rule_id: String,
+        mapping_slot: u16,
+        protocol: MappingProtocol,
+        public_port: u16,
+        target_ip: String,
+        target_port: u16,
+        initial_bytes_in: u64,
+        initial_bytes_out: u64,
+        session_cancel: &CancellationToken,
+    ) -> Self {
         let listener_cancel = session_cancel.child_token();
         let conn_cancel = listener_cancel.child_token();
         Self {
@@ -106,8 +137,10 @@ impl MappingRuntimeState {
             listener_cancel,
             conn_cancel: ArcSwap::from_pointee(conn_cancel),
             active_conns: AtomicU64::new(0),
-            bytes_in: AtomicU64::new(0),
-            bytes_out: AtomicU64::new(0),
+            bytes_in: AtomicU64::new(initial_bytes_in),
+            bytes_out: AtomicU64::new(initial_bytes_out),
+            last_tick_in: AtomicU64::new(initial_bytes_in),
+            last_tick_out: AtomicU64::new(initial_bytes_out),
             held_socket: Mutex::new(None),
         }
     }
@@ -174,6 +207,19 @@ impl MappingRuntimeState {
         if bytes_out > 0 {
             self.bytes_out.fetch_add(bytes_out, Ordering::Relaxed);
         }
+    }
+
+    /// Snapshots `(active_conns, bytes_in, bytes_out)` and computes `(delta_in, delta_out)`
+    /// since the previous `traffic.tick`, advancing the per-mapping tick baseline.
+    pub fn sample_tick_delta(&self) -> (u64, u64, u64, u64, u64) {
+        let conns = self.active_conns.load(Ordering::Relaxed);
+        let bin = self.bytes_in.load(Ordering::Relaxed);
+        let bout = self.bytes_out.load(Ordering::Relaxed);
+        let prev_in = self.last_tick_in.swap(bin, Ordering::Relaxed);
+        let prev_out = self.last_tick_out.swap(bout, Ordering::Relaxed);
+        let delta_in = bin.saturating_sub(prev_in);
+        let delta_out = bout.saturating_sub(prev_out);
+        (conns, bin, bout, delta_in, delta_out)
     }
 }
 
@@ -260,11 +306,8 @@ impl SessionRuntimeHandle {
 
 #[derive(Debug, Default)]
 struct TrafficBaseline {
-    last_total_in: u64,
-    last_total_out: u64,
     last_rx_bps: u64,
     last_tx_bps: u64,
-    per_mapping: HashMap<String, (u64, u64)>,
 }
 
 /// Process-wide registry of all online sessions, listeners, and live traffic metrics.
@@ -340,7 +383,8 @@ impl RuntimeRegistry {
             .is_some_and(|s| s.mappings.contains_key(mapping_id))
     }
 
-    /// Registers a newly activated mapping and hands its pre-bound socket to the [`ListenerSpawner`].
+    /// Registers a newly activated (or resumed) mapping seeded with its historical cumulative
+    /// `(initial_bytes_in, initial_bytes_out)` counters and hands its pre-bound socket to the [`ListenerSpawner`].
     #[allow(clippy::too_many_arguments)]
     pub fn activate_mapping(
         &self,
@@ -354,10 +398,12 @@ impl RuntimeRegistry {
         public_port: u16,
         target_ip: String,
         target_port: u16,
+        initial_bytes_in: u64,
+        initial_bytes_out: u64,
         socket: BoundSocket,
     ) -> Option<Arc<MappingRuntimeState>> {
         let session = self.sessions.get(session_id).map(|e| Arc::clone(e.value()))?;
-        let state = Arc::new(MappingRuntimeState::new(
+        let state = Arc::new(MappingRuntimeState::with_initial_bytes(
             mapping_id.clone(),
             local_rule_id,
             mapping_slot,
@@ -365,6 +411,8 @@ impl RuntimeRegistry {
             public_port,
             target_ip,
             target_port,
+            initial_bytes_in,
+            initial_bytes_out,
             &session.cancel_token,
         ));
         session.mappings.insert(mapping_id, Arc::clone(&state));
@@ -470,8 +518,8 @@ impl RuntimeRegistry {
         interval_ms: u64,
     ) -> Option<ServerEventKind> {
         let mut baseline = self.traffic_baseline.lock();
-        let mut total_in = 0u64;
-        let mut total_out = 0u64;
+        let mut total_delta_in = 0u64;
+        let mut total_delta_out = 0u64;
         let mut has_activity = false;
         let mut tick_sessions = Vec::new();
 
@@ -482,16 +530,12 @@ impl RuntimeRegistry {
 
             for m_entry in session.mappings.iter() {
                 let m = m_entry.value();
-                let (conns, bin, bout) = m.snapshot_counters();
-                total_in = total_in.saturating_add(bin);
-                total_out = total_out.saturating_add(bout);
+                let (conns, bin, bout, delta_in, delta_out) = m.sample_tick_delta();
+                total_delta_in = total_delta_in.saturating_add(delta_in);
+                total_delta_out = total_delta_out.saturating_add(delta_out);
                 session_conns = session_conns.saturating_add(conns);
 
-                let prev = baseline
-                    .per_mapping
-                    .insert(m.mapping_id.clone(), (bin, bout))
-                    .unwrap_or((0, 0));
-                if conns > 0 || bin > prev.0 || bout > prev.1 {
+                if conns > 0 || delta_in > 0 || delta_out > 0 {
                     has_activity = true;
                 }
 
@@ -513,14 +557,9 @@ impl RuntimeRegistry {
             }
         }
 
-        let delta_in = total_in.saturating_sub(baseline.last_total_in);
-        let delta_out = total_out.saturating_sub(baseline.last_total_out);
-        baseline.last_total_in = total_in;
-        baseline.last_total_out = total_out;
-
         let secs_ms = interval_ms.max(1);
-        let rx_bps = delta_in.saturating_mul(8_000) / secs_ms;
-        let tx_bps = delta_out.saturating_mul(8_000) / secs_ms;
+        let rx_bps = total_delta_in.saturating_mul(8_000) / secs_ms;
+        let tx_bps = total_delta_out.saturating_mul(8_000) / secs_ms;
         baseline.last_rx_bps = rx_bps;
         baseline.last_tx_bps = tx_bps;
 
