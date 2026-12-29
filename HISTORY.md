@@ -5,6 +5,15 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- **Cross-Language C-ABI Bridge Layer (`portgate-client-ffi`, Wave 4)**:
+  - Implemented all 11 standard C-ABI exported functions (`pg_core_create`, `pg_core_destroy`, `pg_core_import_bootstrap`, `pg_core_connect`, `pg_core_sync_mappings`, `pg_core_renew`, `pg_core_probe_targets`, `pg_core_disconnect`, `pg_core_get_snapshot`, `pg_core_export_logs`, `pg_string_free`) with `catch_unwind` FFI boundary safety and uniform `FfiResponse` JSON envelopes.
+  - Added dedicated bounded callback dispatcher thread (`portgate-ffi-cb`) isolating host UI callbacks from Tokio network I/O threads with deterministic teardown guarantees (`callbacks_after_destroy == 0`).
+  - Added self-contained C99/C11/C++ header (`crates/client-ffi/include/portgate_client_ffi.h`) and Swift Clang modulemap (`module PortGateFFI`).
+  - Verified `aarch64-apple-darwin` release static library (`libportgate_client_ffi.a`) symbol exports, C11 AddressSanitizer linking, 10-thread concurrency stress tests, and pure C-ABI end-to-end relay against real `portgate-server`.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

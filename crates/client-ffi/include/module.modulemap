@@ -1,0 +1,4 @@
+module PortGateFFI {
+    header "portgate_client_ffi.h"
+    export *
+}
