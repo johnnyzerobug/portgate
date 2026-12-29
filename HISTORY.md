@@ -5,6 +5,17 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-29
+
+### Added
+- **Single-Binary Server Assembly & REST/SSE API (`portgate-server`, Wave 2A)**:
+  - Mounted single-port TCP TLS 1.3 ALPN demuxing (`portgate-tunnel/1` tunnel vs `h2`/`http/1.1` Axum admin web/API) alongside optional UDP QUIC ingress (`enable_quic`).
+  - Implemented all 33 `/api/v1` REST and SSE endpoints across all 8 domains with HttpOnly/SameSite session cookies, bound `X-CSRF-Token` / `X-Requested-With` CSRF validation, IP login rate-limiting + account lockout, 6-event SSE real-time stream with 15s keepalive, and embedded React production bundle (`rust-embed` with SPA routing fallback).
+  - Connected zero-TOCTOU public TCP/UDP data-plane listeners with lock-free 3-tier CIDR whitelist, token-bucket rate limiting, live traffic bridging, seconds-precision expiration fuser, 60s startup grace recovery, and graceful shutdown (`ServerShutdown` notification + audit flush).
+- **Shared Client Core & Linux CLI (`portgate-client-core`, `portgate-client-cli`, Wave 2B)**:
+  - Implemented pure-Rust `ClientCore` with read-only sibling `portgate-bootstrap.json` auto-import (`0600` permissions), persistent `instance_id`, QUIC-to-TLS 1.5s automatic fallback, server-clock-anchored authoritative countdown and `expiring_soon` indicator, exponential backoff reconnect with session resume, strict zero-reverse-control TCP/UDP forwarding (`0x02` rejection on undeclared slots, 15s throttled `TargetHealthReport`), concurrent local TCP/UDP reachability probing, and redacted ring-buffer diagnostic ZIP export.
+  - Implemented Linux CLI (`portgate`) with declarative `config.toml` parsing (IPv4/IPv6 strict literal validation, human-readable durations), `0600` local Unix-domain NDJSON IPC (`status`, `reload`, `renew`, `probe`, `export_logs`), full command matrix (`run`, `status`, `reload`, `renew`, `probe`, `export-logs`, `service`), and systemd unit generation.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added
