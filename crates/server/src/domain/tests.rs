@@ -1935,3 +1935,238 @@ fn runtime_traffic_tick_idle_suppression_and_file_wal_concurrency() {
         handle.join().unwrap();
     }
 }
+
+#[test]
+fn def004_cumulative_traffic_preserved_without_rate_spike_across_pause_and_reconnect() {
+    let h = TestHarness::new();
+    let id = h.create_identity("traffic-persist-site", ApprovalMode::Auto);
+    let (tx1, _rx1) = mpsc::channel(16);
+
+    let sid = h
+        .orchestrator
+        .handle_hello(
+            h.hello_req(&id.id, 1, "inst-persist-tf"),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            BASE_TIME_MS,
+            tx1,
+        )
+        .unwrap()
+        .session_id
+        .unwrap();
+
+    let snap = h
+        .orchestrator
+        .handle_sync_mappings(
+            &sid,
+            SyncMappingsReq {
+                session_remark: Some("traffic-test".to_owned()),
+                requested_duration_sec: Some(3600),
+                mappings: vec![rule("r1", MappingProtocol::Tcp, "10.0.0.10", 8080, "api")],
+            },
+            BASE_TIME_MS + 10,
+        )
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let mid = snap.mappings[0].mapping_id.clone();
+
+    // 1. Accumulate initial traffic and persist via tick (mirroring gateway/app.rs 2s flush).
+    let m1 = h
+        .runtime
+        .get_session(&sid)
+        .unwrap()
+        .mappings
+        .get(&mid)
+        .unwrap()
+        .clone();
+    m1.add_bytes(50_000, 25_000);
+    let tick1 = h
+        .runtime
+        .collect_traffic_tick(2_000, 2_000)
+        .expect("initial traffic tick");
+    match tick1 {
+        ServerEventKind::TrafficTick {
+            global_rx_bps,
+            global_tx_bps,
+            sessions,
+            ..
+        } => {
+            assert_eq!(global_rx_bps, 200_000);
+            assert_eq!(global_tx_bps, 100_000);
+            assert_eq!(sessions[0].mappings[0].bytes_in, 50_000);
+            assert_eq!(sessions[0].mappings[0].bytes_out, 25_000);
+            h.db.tx(|tx| {
+                repo::update_mapping_stats(
+                    tx,
+                    &mid,
+                    sessions[0].mappings[0].active_conns,
+                    sessions[0].mappings[0].bytes_in,
+                    sessions[0].mappings[0].bytes_out,
+                    BASE_TIME_MS + 2_000,
+                )
+            })
+            .unwrap();
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    // Add more bytes right before pausing (unflushed by periodic tick yet).
+    m1.add_bytes(10_000, 5_000);
+
+    // 2. Admin pauses single mapping -> flushes (60_000, 30_000) to SQLite; tick while paused is idle.
+    let paused = h
+        .orchestrator
+        .toggle_mapping(&mid, true, "admin", "127.0.0.1", BASE_TIME_MS + 3_000)
+        .unwrap();
+    assert_eq!(paused.status, MappingStatus::PausedByAdmin);
+    assert_eq!(paused.bytes_in, 60_000);
+    assert_eq!(paused.bytes_out, 30_000);
+    assert!(h.runtime.collect_traffic_tick(4_000, 2_000).is_none());
+    assert_eq!(h.runtime.current_global_bps(), (0, 0));
+
+    // 3. Admin resumes mapping -> historical cumulative bytes MUST be preserved with ZERO rate spike!
+    let resumed = h
+        .orchestrator
+        .toggle_mapping(&mid, false, "admin", "127.0.0.1", BASE_TIME_MS + 5_000)
+        .unwrap();
+    assert_eq!(resumed.status, MappingStatus::Listening);
+    assert_eq!(
+        h.runtime.mapping_live_counters(&sid, &mid),
+        Some((0, 60_000, 30_000))
+    );
+
+    // First tick right after resume (0 new bytes) must stay idle with 0 bps (no spike!).
+    assert!(h.runtime.collect_traffic_tick(6_000, 2_000).is_none());
+    assert_eq!(h.runtime.current_global_bps(), (0, 0));
+
+    // Active connection opens with 0 new bytes -> emits tick with historical totals and 0 bps.
+    let m2 = h
+        .runtime
+        .get_session(&sid)
+        .unwrap()
+        .mappings
+        .get(&mid)
+        .unwrap()
+        .clone();
+    m2.inc_active_conns();
+    let tick_after_resume = h
+        .runtime
+        .collect_traffic_tick(8_000, 2_000)
+        .expect("tick with active conn after resume");
+    match tick_after_resume {
+        ServerEventKind::TrafficTick {
+            global_rx_bps,
+            global_tx_bps,
+            sessions,
+            ..
+        } => {
+            assert_eq!(global_rx_bps, 0, "no rate spike on resume");
+            assert_eq!(global_tx_bps, 0, "no rate spike on resume");
+            assert_eq!(sessions[0].mappings[0].bytes_in, 60_000);
+            assert_eq!(sessions[0].mappings[0].bytes_out, 30_000);
+            // Simulate 2s periodic DB flush: must NOT overwrite DB down to 0!
+            h.db.tx(|tx| {
+                repo::update_mapping_stats(
+                    tx,
+                    &mid,
+                    sessions[0].mappings[0].active_conns,
+                    sessions[0].mappings[0].bytes_in,
+                    sessions[0].mappings[0].bytes_out,
+                    BASE_TIME_MS + 8_000,
+                )
+            })
+            .unwrap();
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    // Incremental bytes after resume accumulate monotonically and compute exact delta-only bps.
+    m2.add_bytes(4_000, 2_000);
+    m2.dec_active_conns();
+    let tick_delta = h
+        .runtime
+        .collect_traffic_tick(10_000, 2_000)
+        .expect("delta tick after resume");
+    match tick_delta {
+        ServerEventKind::TrafficTick {
+            global_rx_bps,
+            global_tx_bps,
+            sessions,
+            ..
+        } => {
+            assert_eq!(global_rx_bps, 16_000);
+            assert_eq!(global_tx_bps, 8_000);
+            assert_eq!(sessions[0].mappings[0].bytes_in, 64_000);
+            assert_eq!(sessions[0].mappings[0].bytes_out, 32_000);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    // 4. Unexpected disconnect (`reconnecting`) -> flushes (70_000, 35_000) to SQLite.
+    m2.add_bytes(6_000, 3_000);
+    h.orchestrator
+        .handle_transport_disconnected(&sid, None, BASE_TIME_MS + 11_000)
+        .unwrap();
+    let db_row = h
+        .db
+        .with_conn(|c| repo::get_mapping(c, &mid))
+        .unwrap()
+        .unwrap();
+    assert_eq!(db_row.bytes_in, 70_000);
+    assert_eq!(db_row.bytes_out, 35_000);
+    assert!(h.runtime.collect_traffic_tick(12_000, 2_000).is_none());
+    assert_eq!(h.runtime.current_global_bps(), (0, 0));
+
+    // 5. Client reconnects & resumes session -> cumulative bytes preserved monotonically, ZERO spike!
+    let (tx2, _rx2) = mpsc::channel(16);
+    let hello_resumed = h
+        .orchestrator
+        .handle_hello(
+            h.hello_req(&id.id, 1, "inst-persist-tf"),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            BASE_TIME_MS + 13_000,
+            tx2,
+        )
+        .unwrap();
+    assert!(hello_resumed.accepted && hello_resumed.resumed);
+    let snap_resumed = hello_resumed.snapshot.unwrap();
+    assert_eq!(snap_resumed.mappings[0].bytes_in, 70_000);
+    assert_eq!(snap_resumed.mappings[0].bytes_out, 35_000);
+    assert_eq!(
+        h.runtime.mapping_live_counters(&sid, &mid),
+        Some((0, 70_000, 35_000))
+    );
+
+    // Immediate tick after reconnect with 0 new bytes must stay idle with 0 bps.
+    assert!(h.runtime.collect_traffic_tick(14_000, 2_000).is_none());
+    assert_eq!(h.runtime.current_global_bps(), (0, 0));
+
+    // Further traffic accumulates strictly monotonically from (70_000, 35_000) with exact delta bps!
+    let m3 = h
+        .runtime
+        .get_session(&sid)
+        .unwrap()
+        .mappings
+        .get(&mid)
+        .unwrap()
+        .clone();
+    m3.add_bytes(2_500, 1_000);
+    let tick_reconn = h
+        .runtime
+        .collect_traffic_tick(16_000, 2_000)
+        .expect("delta tick after reconnect");
+    match tick_reconn {
+        ServerEventKind::TrafficTick {
+            global_rx_bps,
+            global_tx_bps,
+            sessions,
+            ..
+        } => {
+            assert_eq!(global_rx_bps, 10_000);
+            assert_eq!(global_tx_bps, 4_000);
+            assert_eq!(sessions[0].mappings[0].bytes_in, 72_500);
+            assert_eq!(sessions[0].mappings[0].bytes_out, 36_000);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}

@@ -11,6 +11,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use portgate_protocol::{
     read_control_frame_opt, write_control_frame, ControlFrame, ControlMessageType,
@@ -48,6 +49,10 @@ const DATA_STREAM_POLL_WRITE_CAP: usize = 16 * 1024;
 /// Bounded buffer depth for ControlChannel urgent and normal outbound queues.
 const CONTROL_URGENT_QUEUE_CAP: usize = 256;
 const CONTROL_NORMAL_QUEUE_CAP: usize = 256;
+
+/// Default maximum duration to wait for peer receipt/ACK of Stream #0 control FIN
+/// before tearing down the underlying QUIC or Yamux session.
+pub const DEFAULT_CONTROL_DRAIN_TIMEOUT: Duration = Duration::from_millis(400);
 
 /// Bounded buffer depth for TLS/Yamux `0x20` UDP multiplexing substream queues.
 const TLS_UDP_QUEUE_CAP: usize = 1024;
@@ -404,6 +409,34 @@ pub struct TunnelWriteHalf {
     wait_fut: Option<Pin<Box<OwnedNotified>>>,
 }
 
+impl TunnelWriteHalf {
+    /// Flushes buffered bytes, sends a graceful stream FIN (`quinn::SendStream::finish()` on QUIC
+    /// or `AsyncWriteExt::shutdown()` on Yamux), and waits up to `timeout` for the peer/driver
+    /// to receive and acknowledge the stream before returning.
+    pub async fn finish_and_drain(&mut self, timeout: Duration) {
+        let _ = self.flush().await;
+        match &mut self.inner {
+            TunnelWriteHalfInner::Quic(send) => {
+                // Explicitly send FIN on the QUIC stream (without resetting or dropping early),
+                // then await `stopped()` which resolves as soon as the peer's QUIC stack ACKs
+                // all written stream bytes + FIN (or stops the stream).
+                let _ = send.finish();
+                let _ = tokio::time::timeout(timeout, send.stopped()).await;
+            }
+            TunnelWriteHalfInner::Yamux(w) => {
+                let _ = w.shutdown().await;
+                // Give the Yamux driver a brief window to push queued DATA + FIN frames onto
+                // the TLS socket before the connection transitions to Term / TCP FIN.
+                let drain_wait = timeout.min(Duration::from_millis(20));
+                if !drain_wait.is_zero() {
+                    tokio::task::yield_now().await;
+                    tokio::time::sleep(drain_wait).await;
+                }
+            }
+        }
+    }
+}
+
 impl AsyncWrite for TunnelWriteHalf {
     fn poll_write(
         self: Pin<&mut Self>,
@@ -451,6 +484,11 @@ struct OutboundControlItem {
     ack: Option<oneshot::Sender<Result<(), TransportError>>>,
 }
 
+struct FinishControlRequest {
+    timeout: Duration,
+    done: oneshot::Sender<()>,
+}
+
 fn is_urgent_control_message(msg_type: ControlMessageType) -> bool {
     matches!(
         msg_type,
@@ -472,6 +510,7 @@ fn is_urgent_control_message(msg_type: ControlMessageType) -> bool {
 pub struct ControlSender {
     urgent_tx: mpsc::Sender<OutboundControlItem>,
     normal_tx: mpsc::Sender<OutboundControlItem>,
+    finish_tx: mpsc::Sender<FinishControlRequest>,
 }
 
 impl ControlSender {
@@ -501,6 +540,29 @@ impl ControlSender {
         tx.send(OutboundControlItem { frame, ack: None })
             .await
             .map_err(|_| TransportError::ControlChannel("control writer task closed".to_owned()))
+    }
+
+    /// Drains all queued urgent and normal control frames to the underlying Stream #0 write half,
+    /// sends a graceful FIN, and waits up to `timeout` for peer receipt/ACK before returning.
+    ///
+    /// Safe and idempotent to call even if the writer task has already terminated.
+    pub async fn finish_and_drain(&self, timeout: Duration) {
+        let (done_tx, done_rx) = oneshot::channel();
+        let outer_budget = timeout.saturating_add(Duration::from_millis(200));
+        let _ = tokio::time::timeout(outer_budget, async {
+            if self
+                .finish_tx
+                .send(FinishControlRequest {
+                    timeout,
+                    done: done_tx,
+                })
+                .await
+                .is_ok()
+            {
+                let _ = done_rx.await;
+            }
+        })
+        .await;
     }
 
     async fn send_on_lane(
@@ -562,18 +624,16 @@ impl ControlChannel {
 
         let (urgent_tx, mut urgent_rx) = mpsc::channel::<OutboundControlItem>(CONTROL_URGENT_QUEUE_CAP);
         let (normal_tx, mut normal_rx) = mpsc::channel::<OutboundControlItem>(CONTROL_NORMAL_QUEUE_CAP);
+        let (finish_tx, mut finish_rx) = mpsc::channel::<FinishControlRequest>(4);
 
         tokio::spawn(async move {
-            loop {
-                let item = tokio::select! {
-                    biased;
-                    Some(urgent) = urgent_rx.recv() => urgent,
-                    Some(normal) = normal_rx.recv() => normal,
-                    else => break,
-                };
-
+            async fn write_item(
+                write_half: &mut TunnelWriteHalf,
+                priority_gate: &Arc<ControlPriorityGate>,
+                item: OutboundControlItem,
+            ) -> bool {
                 let _guard = priority_gate.enter_control_write();
-                let res = write_control_frame(&mut write_half, &item.frame)
+                let res = write_control_frame(write_half, &item.frame)
                     .await
                     .map_err(TransportError::from);
                 drop(_guard);
@@ -582,17 +642,75 @@ impl ControlChannel {
                 if let Some(ack) = item.ack {
                     let _ = ack.send(res);
                 }
-                if failed {
-                    break;
+                failed
+            }
+
+            let mut finished = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(urgent) = urgent_rx.recv() => {
+                        if write_item(&mut write_half, &priority_gate, urgent).await {
+                            break;
+                        }
+                    }
+                    Some(normal) = normal_rx.recv() => {
+                        if write_item(&mut write_half, &priority_gate, normal).await {
+                            break;
+                        }
+                    }
+                    Some(fin) = finish_rx.recv() => {
+                        // Drain any remaining already-queued frames (urgent first, then normal)
+                        // before sending FIN and awaiting peer receipt/ACK.
+                        urgent_rx.close();
+                        normal_rx.close();
+
+                        let mut write_failed = false;
+                        while let Ok(item) = urgent_rx.try_recv() {
+                            if write_item(&mut write_half, &priority_gate, item).await {
+                                write_failed = true;
+                                break;
+                            }
+                        }
+
+                        if !write_failed {
+                            while let Ok(item) = normal_rx.try_recv() {
+                                if write_item(&mut write_half, &priority_gate, item).await {
+                                    write_failed = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if !write_failed {
+                            let _guard = priority_gate.enter_control_write();
+                            write_half.finish_and_drain(fin.timeout).await;
+                            drop(_guard);
+                        } else {
+                            let _ = write_half.shutdown().await;
+                        }
+
+                        let _ = fin.done.send(());
+                        finish_rx.close();
+                        while let Ok(extra) = finish_rx.try_recv() {
+                            let _ = extra.done.send(());
+                        }
+                        finished = true;
+                        break;
+                    }
+                    else => break,
                 }
             }
-            let _ = write_half.shutdown().await;
+            if !finished {
+                let _ = write_half.shutdown().await;
+            }
         });
 
         Self {
             sender: ControlSender {
                 urgent_tx,
                 normal_tx,
+                finish_tx,
             },
             receiver: ControlReceiver { read_half },
         }
@@ -611,6 +729,12 @@ impl ControlChannel {
     /// Sends a control frame explicitly on the highest-priority urgent lane.
     pub async fn send_priority_frame(&self, frame: ControlFrame) -> Result<(), TransportError> {
         self.sender.send_priority_frame(frame).await
+    }
+
+    /// Drains queued control frames, sends FIN on Stream #0, and waits up to `timeout`
+    /// for peer acknowledgement/drain before closing the session.
+    pub async fn finish_and_drain(&self, timeout: Duration) {
+        self.sender.finish_and_drain(timeout).await;
     }
 
     /// Reads the next control frame (`Ok(None)` on clean peer EOF).
@@ -1326,6 +1450,20 @@ impl TunnelSession {
                 Ok(())
             }
         }
+    }
+
+    /// Flushes and gracefully finishes the Stream #0 control write half (waiting up to `timeout`
+    /// for peer receipt/ACK of FIN on QUIC or Yamux frame drain) before closing the session.
+    ///
+    /// Prevents `CONNECTION_CLOSE` from racing ahead of terminal/rejection control frames
+    /// (`HelloResp(accepted=false)`, `SessionTerminatePush`, `GracefulCloseAck`, `ProtocolError`).
+    pub async fn close_after_control_drain(
+        &self,
+        control: &ControlSender,
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        control.finish_and_drain(timeout).await;
+        self.close().await
     }
 
     async fn open_bi_stream_with_gate(

@@ -180,6 +180,25 @@ impl PackageService {
         arch: Arch,
         server_cert_sha256: Option<String>,
     ) -> DomainResult<PackagedArtifact> {
+        self.build_identity_package_with_quic(
+            identity_id,
+            platform,
+            arch,
+            server_cert_sha256,
+            true,
+        )
+    }
+
+    /// Builds an in-memory delivery ZIP, gating `enable_quic` in `portgate-bootstrap.json`
+    /// on both `system_settings.enable_quic` and whether the runtime QUIC endpoint is active.
+    pub fn build_identity_package_with_quic(
+        &self,
+        identity_id: &str,
+        platform: Platform,
+        arch: Arch,
+        server_cert_sha256: Option<String>,
+        quic_available: bool,
+    ) -> DomainResult<PackagedArtifact> {
         if !arch.is_valid_for_platform(platform) {
             return Err(DomainError::validation(
                 "arch",
@@ -212,7 +231,7 @@ impl PackageService {
             &identity,
             &settings.public_host,
             settings.server_port,
-            settings.enable_quic,
+            settings.enable_quic && quic_available,
             server_cert_sha256,
         )?;
         let bootstrap_json = serde_json::to_vec_pretty(&bootstrap)?;
@@ -300,6 +319,18 @@ impl PackageService {
         server_cert_sha256: Option<String>,
         now_ms: i64,
     ) -> DomainResult<ConsumedBootstrapScript> {
+        self.consume_linux_bootstrap_token_with_quic(token, server_cert_sha256, true, now_ms)
+    }
+
+    /// Atomically consumes a one-time Linux bootstrap token, gating `enable_quic` in the
+    /// embedded `portgate-bootstrap.json` on both `system_settings.enable_quic` and runtime QUIC state.
+    pub fn consume_linux_bootstrap_token_with_quic(
+        &self,
+        token: &str,
+        server_cert_sha256: Option<String>,
+        quic_available: bool,
+        now_ms: i64,
+    ) -> DomainResult<ConsumedBootstrapScript> {
         let Some((_, entry)) = self.linux_tokens.remove(token) else {
             return Err(DomainError::from_code(ErrorCode::TokenInvalidOrExpired));
         };
@@ -324,7 +355,7 @@ impl PackageService {
             &identity,
             &settings.public_host,
             settings.server_port,
-            settings.enable_quic,
+            settings.enable_quic && quic_available,
             server_cert_sha256,
         )?;
         let bootstrap_json = serde_json::to_string_pretty(&bootstrap)?;
@@ -456,7 +487,11 @@ fn render_linux_bootstrap_script(
         "#!/bin/sh\n\
          set -eu\n\
          umask 077\n\
-         CONFIG_DIR=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/portgate\"\n\
+         if [ \"$(id -u)\" = \"0\" ]; then\n\
+           CONFIG_DIR=\"/etc/portgate\"\n\
+         else\n\
+           CONFIG_DIR=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/portgate\"\n\
+         fi\n\
          mkdir -p \"$CONFIG_DIR\"\n\
          chmod 700 \"$CONFIG_DIR\"\n\
          BOOTSTRAP_FILE=\"$CONFIG_DIR/portgate-bootstrap.json\"\n\

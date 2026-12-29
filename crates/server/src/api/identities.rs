@@ -250,13 +250,18 @@ pub async fn download_identity_package(
 ) -> Result<Response, ApiErr> {
     let remote_ip = extract_real_client_ip(&state, &headers, peer.map(|Extension(p)| p)).to_string();
     let cert_pin = state.bootstrap_cert_sha256();
+    let quic_available = state.is_quic_effectively_enabled();
     let state_clone = Arc::clone(&state);
     let id_clone = identity_id.clone();
 
     let packaged = tokio::task::spawn_blocking(move || {
-        state_clone
-            .packages
-            .build_identity_package(&id_clone, query.platform, query.arch, cert_pin)
+        state_clone.packages.build_identity_package_with_quic(
+            &id_clone,
+            query.platform,
+            query.arch,
+            cert_pin,
+            quic_available,
+        )
     })
     .await
     .map_err(|_| ApiErr::from_code(ErrorCode::InternalError, trace_id.clone()))?
@@ -339,10 +344,11 @@ pub async fn consume_linux_bootstrap(
     let remote_ip = extract_real_client_ip(&state, &headers, peer.map(|Extension(p)| p)).to_string();
     let now_ms = now_unix_ms();
     let cert_pin = state.bootstrap_cert_sha256();
+    let quic_available = state.is_quic_effectively_enabled();
 
     let consumed = state
         .packages
-        .consume_linux_bootstrap_token(&token, cert_pin, now_ms)
+        .consume_linux_bootstrap_token_with_quic(&token, cert_pin, quic_available, now_ms)
         .map_err(|err| ApiErr::from_domain(err, trace_id.clone()))?;
 
     state.audit.record(AuditEntry {

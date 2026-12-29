@@ -396,3 +396,139 @@ fn zero_tamper_zip_packaging_and_linux_one_time_bootstrap_tokens() {
         .unwrap_err();
     assert_eq!(dis_err.code, ErrorCode::IdentityDisabled);
 }
+
+#[test]
+fn def002_linux_bootstrap_script_aligns_root_and_non_root_config_dirs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_in_memory().unwrap();
+    let master_key = MasterKey::generate();
+    let runtime = RuntimeRegistry::new();
+    let events = EventBus::default();
+    let audit = AuditLogger::sync_only(db.clone());
+    let identities = IdentityService::new(
+        db.clone(),
+        master_key.clone(),
+        runtime,
+        events,
+        audit,
+    );
+    let packer = PackageService::new(db.clone(), master_key, tmp.path());
+
+    let id = identities
+        .create(
+            IdentityUpsertInput {
+                name: "linux-root-align".to_owned(),
+                group_tag: "ops".to_owned(),
+                remark: String::new(),
+                approval_mode: ApprovalMode::Auto,
+                max_concurrent_sessions: 2,
+                max_mappings_per_session: 5,
+                allowed_protocols: AllowedProtocols::Both,
+                max_single_duration_sec: 3600,
+                max_total_duration_sec: 7200,
+                bandwidth_limit_kbps: 0,
+                total_expires_at_ms: None,
+            },
+            "admin",
+            "127.0.0.1",
+            NOW_MS,
+        )
+        .unwrap();
+
+    packer
+        .register_artifact(
+            Platform::Linux,
+            Arch::Amd64,
+            "0.3.0",
+            "portgate-linux-amd64",
+            b"\x7fELF-MOCK-LINUX-BIN",
+            NOW_MS,
+        )
+        .unwrap();
+
+    let tok = packer
+        .create_linux_bootstrap_token(&id.id, Arch::Amd64, "https://pg.example.com", NOW_MS + 10)
+        .unwrap();
+    let consumed = packer
+        .consume_linux_bootstrap_token_with_quic(&tok.token, None, false, NOW_MS + 20)
+        .unwrap();
+
+    assert!(consumed.script.contains("if [ \"$(id -u)\" = \"0\" ]; then"));
+    assert!(consumed.script.contains("CONFIG_DIR=\"/etc/portgate\""));
+    assert!(consumed
+        .script
+        .contains("CONFIG_DIR=\"${XDG_CONFIG_HOME:-$HOME/.config}/portgate\""));
+    assert!(consumed.script.contains("chmod 700 \"$CONFIG_DIR\""));
+    assert!(consumed.script.contains("chmod 600 \"$BOOTSTRAP_FILE\""));
+    assert!(consumed.script.contains("\"enable_quic\": false"));
+
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        // Validate POSIX `/bin/sh` syntax cleanly.
+        let mut child = Command::new("sh")
+            .arg("-n")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sh -n");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(consumed.script.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "generated script failed `sh -n`: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        // Extract the CONFIG_DIR selection block and evaluate both uid=0 and uid=1000 branches in POSIX sh.
+        let dir_block: String = consumed
+            .script
+            .lines()
+            .take_while(|line| !line.starts_with("mkdir -p"))
+            .skip(1) // skip shebang
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let root_eval = Command::new("sh")
+            .arg("-c")
+            .arg(format!("id() {{ echo 0; }}\n{dir_block}\nprintf '%s' \"$CONFIG_DIR\""))
+            .output()
+            .expect("eval root branch");
+        assert!(root_eval.status.success());
+        assert_eq!(String::from_utf8_lossy(&root_eval.stdout), "/etc/portgate");
+
+        let user_eval = Command::new("sh")
+            .env("HOME", "/home/alice")
+            .env_remove("XDG_CONFIG_HOME")
+            .arg("-c")
+            .arg(format!("id() {{ echo 1000; }}\n{dir_block}\nprintf '%s' \"$CONFIG_DIR\""))
+            .output()
+            .expect("eval non-root branch");
+        assert!(user_eval.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&user_eval.stdout),
+            "/home/alice/.config/portgate"
+        );
+
+        let xdg_eval = Command::new("sh")
+            .env("HOME", "/home/alice")
+            .env("XDG_CONFIG_HOME", "/var/custom-cfg")
+            .arg("-c")
+            .arg(format!("id() {{ echo 1000; }}\n{dir_block}\nprintf '%s' \"$CONFIG_DIR\""))
+            .output()
+            .expect("eval XDG_CONFIG_HOME branch");
+        assert!(xdg_eval.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&xdg_eval.stdout),
+            "/var/custom-cfg/portgate"
+        );
+    }
+}

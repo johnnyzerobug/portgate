@@ -4,7 +4,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,6 +117,7 @@ pub struct ServerState {
     pub login_limiter: LoginRateLimiter,
     pub tls_cert_sha256: String,
     pub pin_cert_in_bootstrap: bool,
+    pub quic_endpoint_bound: bool,
     pub quic_enabled: Arc<AtomicBool>,
     pub shutdown_cancel: CancellationToken,
 }
@@ -126,6 +127,7 @@ impl std::fmt::Debug for ServerState {
         f.debug_struct("ServerState")
             .field("tls_cert_sha256", &self.tls_cert_sha256)
             .field("pin_cert_in_bootstrap", &self.pin_cert_in_bootstrap)
+            .field("quic_endpoint_bound", &self.quic_endpoint_bound)
             .finish_non_exhaustive()
     }
 }
@@ -135,6 +137,11 @@ impl ServerState {
     pub fn bootstrap_cert_sha256(&self) -> Option<String> {
         self.pin_cert_in_bootstrap
             .then(|| self.tls_cert_sha256.clone())
+    }
+
+    /// Returns whether QUIC is effectively enabled (`quic_endpoint.is_some() && quic_enabled`).
+    pub fn is_quic_effectively_enabled(&self) -> bool {
+        self.quic_endpoint_bound && self.quic_enabled.load(Ordering::Acquire)
     }
 }
 
@@ -247,7 +254,7 @@ impl ServerRuntime {
             .local_addr()
             .context("failed to read bound TCP local address")?;
 
-        // Synchronize initial `system_settings` (`public_host` & `server_port`) if specified.
+        // Synchronize initial `system_settings` (`public_host`, `server_port`, `enable_quic`).
         let effective_settings = db.tx(|tx| {
             let mut settings = repo::get_system_settings(tx)?;
             let mut changed = false;
@@ -260,6 +267,10 @@ impl ServerRuntime {
             }
             if settings.server_port != tls_addr.port() {
                 settings.server_port = tls_addr.port();
+                changed = true;
+            }
+            if settings.enable_quic != config.enable_quic {
+                settings.enable_quic = config.enable_quic;
                 changed = true;
             }
             if changed {
@@ -279,8 +290,6 @@ impl ServerRuntime {
         let tls_acceptor = build_tls_acceptor(tls_server_cfg);
 
         // 7. Optionally bind UDP QUIC endpoint (ALPN = portgate-tunnel/1).
-        let quic_enabled_flag = config.enable_quic && effective_settings.enable_quic;
-        let quic_enabled = Arc::new(AtomicBool::new(quic_enabled_flag));
         let (quic_endpoint, quic_addr) = if config.enable_quic {
             let desired_quic_addr = config.quic_listen_addr.unwrap_or(tls_addr);
             match QuicServerEndpoint::bind(
@@ -314,6 +323,9 @@ impl ServerRuntime {
         } else {
             (None, None)
         };
+        let quic_endpoint_bound = quic_endpoint.is_some();
+        let quic_enabled_flag = quic_endpoint_bound && effective_settings.enable_quic;
+        let quic_enabled = Arc::new(AtomicBool::new(quic_enabled_flag));
 
         // 8. Optional plain-HTTP listener (off by default).
         let (plain_http_listener, plain_http_addr) = match config.plain_http_listen_addr {
@@ -354,6 +366,7 @@ impl ServerRuntime {
             login_limiter,
             tls_cert_sha256: tls_cert_sha256.clone(),
             pin_cert_in_bootstrap,
+            quic_endpoint_bound,
             quic_enabled: Arc::clone(&quic_enabled),
             shutdown_cancel: shutdown_cancel.clone(),
         });

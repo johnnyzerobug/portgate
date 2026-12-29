@@ -77,10 +77,11 @@ pub async fn get_system_settings(
     _auth: AdminAuth,
     TraceId(trace_id): TraceId,
 ) -> ApiResult<SystemSettingsDto> {
-    let settings = state
+    let mut settings = state
         .orchestrator
         .get_system_settings()
         .map_err(|err| ApiErr::from_domain(err, trace_id.clone()))?;
+    settings.enable_quic = settings.enable_quic && state.is_quic_effectively_enabled();
     Ok(ApiOk::new(SystemSettingsDto::from(settings), trace_id))
 }
 
@@ -92,20 +93,21 @@ pub async fn update_system_settings(
     ValidatedJson(body): ValidatedJson<UpdateSystemSettingsRequest>,
 ) -> ApiResult<SystemSettingsDto> {
     let now_ms = now_unix_ms();
+    let effective_enable_quic = state.quic_endpoint_bound && body.enable_quic;
     let updated = state
         .orchestrator
         .update_system_settings(
             body.public_host,
             body.server_port,
             body.trusted_proxy_headers,
-            body.enable_quic,
+            effective_enable_quic,
             now_ms,
         )
         .map_err(|err| ApiErr::from_domain(err, trace_id.clone()))?;
 
     state
         .quic_enabled
-        .store(updated.enable_quic, Ordering::Release);
+        .store(state.quic_endpoint_bound && updated.enable_quic, Ordering::Release);
 
     Ok(ApiOk::new(SystemSettingsDto::from(updated), trace_id))
 }

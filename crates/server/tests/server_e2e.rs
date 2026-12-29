@@ -1992,3 +1992,307 @@ async fn end_to_end_tcp_udp_manual_delta_whitelist_rotate_expire_and_restart_rec
     resumed_client.close().await;
     server2.shutdown().await.unwrap();
 }
+
+// ============================================================================
+// Test 5 (DEF-001 Regression): QUIC Control Drain Prevents Losing Rejection &
+// Termination Control Frames Across Repeated Rotations & 20x Hello Rejections
+// ============================================================================
+
+#[tokio::test]
+async fn def001_quic_terminal_and_rejection_control_frames_never_dropped() {
+    let tmp = TempDir::new().unwrap();
+    let server = start_test_server(tmp.path()).await;
+    let tls_addr = server.tls_addr();
+    let quic_addr = server.quic_addr().expect("QUIC endpoint must be bound");
+    let cert_fp = server.cert_sha256().to_owned();
+
+    let mut admin = AdminClient::new(tls_addr);
+    admin.setup_and_login("quicadmin", "QuicAdminPass123!").await;
+    let id_id = admin.create_identity("quic-drain-node", "auto").await;
+
+    // 1. Online QUIC sessions repeatedly kicked by `rotate-secret`: EVERY SINGLE session
+    //    must receive `SessionTerminatePush(SecretRotated, allow_reconnect=false)` with zero loss!
+    let mut current_version = 1u32;
+    let mut first_secret = String::new();
+    for round in 0..5u32 {
+        let secret = server
+            .state()
+            .master_key
+            .derive_identity_secret(&id_id, current_version);
+        if round == 0 {
+            first_secret = secret.clone();
+        }
+
+        let mut client = SimulatedClient::connect_quic(quic_addr, &cert_fp).await;
+        let hello = client
+            .hello(&id_id, &secret, &format!("inst-quic-rot-{round}"))
+            .await;
+        assert!(hello.accepted, "round {round}: QUIC hello must be accepted");
+
+        let (st, rot_body) = admin
+            .api_json(
+                Method::POST,
+                &format!("/api/v1/identities/{id_id}/rotate-secret"),
+                None,
+            )
+            .await;
+        assert_eq!(st, StatusCode::OK, "round {round}: rotate-secret failed");
+        current_version = rot_body["data"]["secret_version"].as_u64().unwrap() as u32;
+        assert_eq!(rot_body["data"]["disconnected_sessions"], 1);
+
+        let term = client.wait_terminate(Duration::from_secs(5)).await;
+        assert_eq!(
+            term.reason_code,
+            TerminateReason::SecretRotated,
+            "round {round}: expected SecretRotated terminate push"
+        );
+        assert!(
+            !term.allow_reconnect,
+            "round {round}: SecretRotated must set allow_reconnect=false"
+        );
+        client.close().await;
+    }
+
+    // 2. 20 consecutive QUIC connections presenting the rotated old secret MUST 100%
+    //    deterministically receive `HelloResp(accepted=false, IDENTITY_SECRET_ROTATED)`!
+    for attempt in 0..20u32 {
+        let mut client = SimulatedClient::connect_quic(quic_addr, &cert_fp).await;
+        let req_id = client.alloc_req_id();
+        client
+            .control
+            .send_frame(ControlFrame::new(
+                req_id,
+                ControlMessage::HelloReq(HelloReq {
+                    identity_id: id_id.clone(),
+                    secret: first_secret.clone(),
+                    instance_id: format!("inst-quic-old-{attempt}"),
+                    session_remark: Some("old-secret-check".to_owned()),
+                    hostname: "edge-quic".to_owned(),
+                    platform: Platform::Linux,
+                    arch: Arch::Amd64,
+                    client_version: "0.3.0".to_owned(),
+                }),
+            ))
+            .await
+            .unwrap();
+
+        let frame = tokio::time::timeout(Duration::from_secs(5), client.control.recv_frame())
+            .await
+            .unwrap_or_else(|_| panic!("attempt {attempt}: timed out waiting for HelloResp"))
+            .unwrap_or_else(|e| panic!("attempt {attempt}: QUIC recv_frame error before HelloResp: {e}"))
+            .unwrap_or_else(|| panic!("attempt {attempt}: premature EOF before HelloResp"));
+
+        assert_eq!(frame.request_id, req_id);
+        match frame.message {
+            ControlMessage::HelloResp(resp) => {
+                assert!(
+                    !resp.accepted,
+                    "attempt {attempt}: rotated secret must be rejected"
+                );
+                assert_eq!(
+                    resp.error_code,
+                    Some(ErrorCode::IdentitySecretRotated),
+                    "attempt {attempt}: exact error code IDENTITY_SECRET_ROTATED must be preserved"
+                );
+            }
+            other => panic!("attempt {attempt}: expected HelloResp, got {other:?}"),
+        }
+        client.close().await;
+    }
+
+    // 3. Invalid pre-auth first frame over QUIC must reliably receive `ProtocolError(ValidationFailed)`
+    //    before connection teardown.
+    {
+        let mut bad_client = SimulatedClient::connect_quic(quic_addr, &cert_fp).await;
+        bad_client
+            .control
+            .send_frame(ControlFrame::new(
+                77,
+                ControlMessage::Ping(Ping { client_ts_ms: 1 }),
+            ))
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(5), bad_client.control.recv_frame())
+            .await
+            .expect("timed out waiting for ProtocolError")
+            .expect("QUIC recv_frame must not drop ProtocolError")
+            .expect("must not EOF before ProtocolError");
+        assert_eq!(frame.request_id, 77);
+        match frame.message {
+            ControlMessage::ProtocolError(err) => {
+                assert_eq!(err.error_code, ErrorCode::ValidationFailed);
+            }
+            other => panic!("expected ProtocolError(ValidationFailed), got {other:?}"),
+        }
+        bad_client.close().await;
+    }
+
+    // 4. `GracefulCloseReq` over QUIC must reliably deliver `GracefulCloseAck` before close.
+    {
+        let latest_secret = server
+            .state()
+            .master_key
+            .derive_identity_secret(&id_id, current_version);
+        let mut client = SimulatedClient::connect_quic(quic_addr, &cert_fp).await;
+        let hello = client
+            .hello(&id_id, &latest_secret, "inst-quic-graceful")
+            .await;
+        assert!(hello.accepted);
+
+        let close_req_id = client.alloc_req_id();
+        client
+            .control
+            .send_frame(ControlFrame::new(
+                close_req_id,
+                ControlMessage::GracefulCloseReq(GracefulCloseReq {
+                    reason: Some("def001 graceful check".to_owned()),
+                }),
+            ))
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(5), client.control.recv_frame())
+            .await
+            .expect("timed out waiting for GracefulCloseAck")
+            .expect("QUIC recv_frame must not drop GracefulCloseAck")
+            .expect("must not EOF before GracefulCloseAck");
+        assert_eq!(frame.request_id, close_req_id);
+        assert!(matches!(frame.message, ControlMessage::GracefulCloseAck(_)));
+        client.close().await;
+    }
+
+    server.shutdown().await.unwrap();
+}
+
+// ============================================================================
+// Test 6 (DEF-005 Regression): `--enable-quic false` Syncs `system_settings`
+// and Generated `portgate-bootstrap.json` (ZIP & Linux Bootstrap Script)
+// ============================================================================
+
+#[tokio::test]
+async fn def005_disable_quic_syncs_settings_and_bootstrap_packages() {
+    let tmp = TempDir::new().unwrap();
+    let server = start_test_server_with(tmp.path(), |cfg| {
+        cfg.enable_quic = false;
+    })
+    .await;
+
+    assert!(server.quic_addr().is_none());
+    assert!(!server.state().quic_endpoint_bound);
+    assert!(!server.state().is_quic_effectively_enabled());
+
+    let tls_addr = server.tls_addr();
+    let mut admin = AdminClient::new(tls_addr);
+    admin.setup_and_login("noquicadmin", "NoQuicPass123!").await;
+
+    // 1. `GET /api/v1/system/settings` MUST report `enable_quic: false`.
+    let (st, sys_get) = admin
+        .api_json(Method::GET, "/api/v1/system/settings", None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        sys_get["data"]["enable_quic"], false,
+        "system_settings.enable_quic must sync with config.enable_quic=false"
+    );
+
+    // 2. Upload Linux artifact & download identity ZIP -> `portgate-bootstrap.json` MUST have `enable_quic: false`.
+    let id_id = admin.create_identity("no-quic-node", "auto").await;
+    let linux_bin = b"\x7fELF-NO-QUIC-TEST-BINARY".to_vec();
+    let form = Form::new()
+        .text("platform", "linux")
+        .text("arch", "amd64")
+        .text("version", "0.3.0")
+        .part("file", Part::bytes(linux_bin).file_name("portgate"));
+    let upload_resp = admin
+        .http
+        .post(admin.url("/api/v1/system/artifacts"))
+        .headers(admin.csrf_headers())
+        .multipart(form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload_resp.status(), StatusCode::OK);
+
+    let zip_bytes = admin
+        .http
+        .get(admin.url(&format!(
+            "/api/v1/identities/{id_id}/package?platform=linux&arch=amd64"
+        )))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let bootstrap_raw =
+        read_zip_entry_bytes(&zip_bytes, "portgate-bootstrap.json").expect("bootstrap json in zip");
+    let bootstrap: BootstrapConfig = serde_json::from_slice(&bootstrap_raw).unwrap();
+    assert!(
+        !bootstrap.enable_quic,
+        "downloaded portgate-bootstrap.json must set enable_quic=false when QUIC is disabled"
+    );
+
+    // 3. One-time Linux bootstrap script must also embed `"enable_quic": false`.
+    let (st, bs_body) = admin
+        .api_json(
+            Method::POST,
+            &format!("/api/v1/identities/{id_id}/linux-bootstrap"),
+            Some(json!({ "arch": "amd64" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let download_url = bs_body["data"]["download_url"].as_str().unwrap().to_owned();
+    let anon = Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let script_text = anon
+        .get(&download_url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        script_text.contains("\"enable_quic\": false"),
+        "Linux bootstrap script must embed enable_quic=false"
+    );
+
+    // 4. Attempting `PUT /api/v1/system/settings` with `enable_quic: true` when no QUIC
+    //    endpoint is bound must NOT advertise a nonexistent QUIC listener!
+    let (st, sys_put) = admin
+        .api_json(
+            Method::PUT,
+            "/api/v1/system/settings",
+            Some(json!({
+                "public_host": "127.0.0.1",
+                "trusted_proxy_headers": [],
+                "enable_quic": true
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sys_put["data"]["enable_quic"], false);
+
+    let zip_bytes2 = admin
+        .http
+        .get(admin.url(&format!(
+            "/api/v1/identities/{id_id}/package?platform=linux&arch=amd64"
+        )))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let bootstrap2: BootstrapConfig = serde_json::from_slice(
+        &read_zip_entry_bytes(&zip_bytes2, "portgate-bootstrap.json").unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !bootstrap2.enable_quic,
+        "bootstrap must stay enable_quic=false when quic_endpoint is None"
+    );
+
+    server.shutdown().await.unwrap();
+}
