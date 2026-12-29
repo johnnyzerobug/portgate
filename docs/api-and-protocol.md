@@ -92,8 +92,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | `result` | 枚举字符串 | 是 | `applied`（已生效）/ `pending_approval`（全部或部分变更等待审批）/ `rejected`（输入或配额被拒） |
 | 2 | `approval_id` | 字符串 | 否 | 进入待审批时返回关联工单 ID |
-| 3 | `error_code` / `error_msg` | 字符串 | 否 | 拒绝原因 |
-| 4 | `snapshot` | 状态快照对象 | 条件 | 除参数非法被拒外均返回最新权威 `StateSnapshot` |
+| 3 | `error_code` | 字符串 | 否 | 拒绝错误码 |
+| 4 | `error_msg` | 字符串 | 否 | 拒绝可读提示 |
+| 5 | `snapshot` | 状态快照对象 | 条件 | 除参数非法被拒外均返回最新权威 `StateSnapshot` |
 
 #### 5. `0x05 RenewSessionReq` & `0x06 RenewSessionResp`（会话统一续期）
 - **请求字段**：`1: extend_duration_sec`（正整数秒，必填）、`2: reason`（可选续期说明，0–255 字符）。

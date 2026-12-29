@@ -6,10 +6,12 @@ Thumbs.db
 *.swp
 *.swo
 
+# Parallel Wave Worktrees
+.worktrees/
+
 # Rust
 /target/
 **/*.rs.bk
-Cargo.lock
 
 # Frontend / Node
 node_modules/

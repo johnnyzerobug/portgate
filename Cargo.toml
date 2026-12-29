@@ -1,0 +1,95 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/transport",
+    "crates/server",
+    "crates/client-core",
+    "crates/client-cli",
+    "crates/client-ffi",
+]
+exclude = ["apps/windows"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["PortGate Contributors"]
+
+[workspace.dependencies]
+# Internal workspace crates
+portgate-protocol = { path = "crates/protocol" }
+portgate-transport = { path = "crates/transport" }
+portgate-client-core = { path = "crates/client-core" }
+
+# Async runtime & IO
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec", "compat", "rt"] }
+futures-util = "0.3"
+async-trait = "0.1"
+bytes = "1"
+pin-project-lite = "0.2"
+
+# Serialization & encoding
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ciborium = "0.2"
+toml = "0.8"
+hex = "0.4"
+base64 = "0.22"
+
+# Identifiers, time, errors & logging
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+# TLS, QUIC & multiplexing (pure-Rust ring backend, no aws-lc-rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls-pki-types = "1"
+rustls-pemfile = "2"
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+webpki-roots = "0.26"
+yamux = "0.13"
+
+# Cryptography & password hashing
+sha2 = "0.10"
+rand = "0.8"
+argon2 = "0.5"
+subtle = "2"
+hmac = "0.12"
+
+# HTTP / Web server
+axum = { version = "0.8", features = ["multipart", "macros"] }
+axum-extra = { version = "0.10", features = ["cookie"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+
+# Persistence, GeoIP, compression, networking & concurrency
+rusqlite = { version = "0.32", features = ["bundled"] }
+maxminddb = "0.24"
+flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ipnet = { version = "2", features = ["serde"] }
+rust-embed = "8"
+mime_guess = "2"
+arc-swap = "1"
+parking_lot = "0.12"
+lru = "0.12"
+dashmap = "6"
+
+# CLI & platform helpers
+clap = { version = "4", features = ["derive"] }
+dirs = "5"
+hostname = "0.4"
+comfy-table = "7"
+
+# Dev / testing dependencies
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "json", "multipart"] }
