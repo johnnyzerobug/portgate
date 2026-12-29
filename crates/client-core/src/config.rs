@@ -21,8 +21,12 @@ pub const BOOTSTRAP_HINT_FILENAME: &str = "portgate-bootstrap.json";
 pub const STORED_BOOTSTRAP_FILENAME: &str = "bootstrap.json";
 
 /// Persisted hint SHA-256 marker inside the user configuration directory so manual
-/// imports are not silently overwritten on subsequent restarts by an unchanged hint file.
+/// imports are not silently overwritten on subsequent restarts by an unchanged sibling hint file.
 const HINT_HASH_FILENAME: &str = ".bootstrap-hint.sha256";
+
+/// Persisted SHA-256 marker for `config_dir/portgate-bootstrap.json` (e.g. written by
+/// the Linux bootstrap script), tracked independently from `bootstrap_hint_dir`.
+const CONFIG_HINT_HASH_FILENAME: &str = ".bootstrap-config-hint.sha256";
 
 /// Persisted unique device instance ID file name.
 pub const INSTANCE_ID_FILENAME: &str = "instance_id";
@@ -33,14 +37,14 @@ pub const MAPPINGS_DRAFT_FILENAME: &str = "mappings.json";
 /// Subdirectory under `config_dir` used for sanitized local diagnostic logs.
 pub const LOGS_SUBDIR: &str = "logs";
 
-/// Outcome reported when scanning `bootstrap_hint_dir` on startup.
+/// Outcome reported when scanning bootstrap hint sources (`bootstrap_hint_dir` and `config_dir`) on startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapLoadOutcome {
     /// No local bootstrap and no hint file existed.
     NotConfigured,
     /// Loaded previously persisted bootstrap from `config_dir`.
     LoadedExisting,
-    /// Imported bootstrap from `bootstrap_hint_dir/portgate-bootstrap.json` into `config_dir`.
+    /// Imported bootstrap from a discovered `portgate-bootstrap.json` hint file into `config_dir`.
     ImportedFromHint { source: PathBuf, updated: bool },
 }
 
@@ -57,8 +61,9 @@ pub struct ConfigStore {
 
 impl ConfigStore {
     /// Resolves platform directories, ensures `instance_id` exists, performs read-only
-    /// auto-import of `portgate-bootstrap.json` from `bootstrap_hint_dir` when needed,
-    /// and loads any saved mapping drafts.
+    /// auto-import of `portgate-bootstrap.json` from `bootstrap_hint_dir` and `config_dir`
+    /// when needed (deduplicating when both point to the same location), and loads any
+    /// saved mapping drafts.
     pub fn load_or_init(
         config_dir_override: Option<PathBuf>,
         bootstrap_hint_dir: Option<PathBuf>,
@@ -69,67 +74,77 @@ impl ConfigStore {
 
         let instance_id = load_or_create_instance_id(&config_dir)?;
         let mut bootstrap = load_stored_bootstrap(&config_dir)?;
+        let had_stored_bootstrap = bootstrap.is_some();
 
         let effective_hint_dir = bootstrap_hint_dir.or_else(default_bootstrap_hint_dir);
-        let mut outcome = if bootstrap.is_some() {
+        let mut outcome = if had_stored_bootstrap {
             BootstrapLoadOutcome::LoadedExisting
         } else {
             BootstrapLoadOutcome::NotConfigured
         };
 
-        if let Some(ref hint_dir) = effective_hint_dir {
-            let hint_path = hint_dir.join(BOOTSTRAP_HINT_FILENAME);
-            if hint_path.is_file() {
-                let raw_bytes = fs::read(&hint_path).map_err(|source| ClientError::ConfigRead {
-                    path: hint_path.clone(),
-                    source,
-                })?;
-                let hint_cfg: BootstrapConfig =
-                    serde_json::from_slice(&raw_bytes).map_err(|source| {
-                        ClientError::JsonParse {
-                            path: hint_path.clone(),
-                            source,
-                        }
-                    })?;
-                hint_cfg.validate()?;
+        let candidates = collect_hint_candidates(&config_dir, effective_hint_dir.as_deref());
+        let mut evaluated = Vec::with_capacity(candidates.len());
 
-                let hint_hash = sha256_hex(&raw_bytes);
-                let recorded_hash = read_optional_trimmed(&config_dir.join(HINT_HASH_FILENAME))?;
+        for candidate in candidates {
+            if !candidate.path.is_file() {
+                continue;
+            }
+            let (hint_cfg, hint_hash) = parse_validate_and_hash_bootstrap_file(&candidate.path)?;
+            let recorded_hash = read_recorded_hint_hash(&candidate)?;
 
-                let should_import = match &bootstrap {
-                    None => true,
-                    Some(existing) => {
-                        let creds_changed = existing.identity_id != hint_cfg.identity_id
-                            || existing.identity_secret != hint_cfg.identity_secret;
-                        let hint_changed = recorded_hash.as_deref() != Some(hint_hash.as_str());
-                        if recorded_hash.is_none() {
-                            // First time seeing this hint alongside an existing local config:
-                            // import if identity/secret changed, otherwise just record hash.
-                            creds_changed
-                        } else {
-                            // Import only when the hint file itself changed AND differs from local.
-                            hint_changed && (creds_changed || existing != &hint_cfg)
-                        }
+            let should_import = match &bootstrap {
+                None => true,
+                Some(existing) => {
+                    let creds_changed = existing.identity_id != hint_cfg.identity_id
+                        || existing.identity_secret != hint_cfg.identity_secret;
+                    let hint_changed = recorded_hash.as_deref() != Some(hint_hash.as_str());
+                    if recorded_hash.is_none() {
+                        // First time seeing this hint alongside an existing local config:
+                        // import if identity/secret changed, otherwise just record hash.
+                        creds_changed
+                    } else {
+                        // Import only when the hint file itself changed AND differs from local.
+                        hint_changed && (creds_changed || existing != &hint_cfg)
                     }
-                };
+                }
+            };
 
-                if should_import {
-                    let was_existing = bootstrap.is_some();
-                    persist_bootstrap(&config_dir, &hint_cfg)?;
-                    write_atomic_private(
-                        &config_dir.join(HINT_HASH_FILENAME),
-                        hint_hash.as_bytes(),
-                    )?;
-                    bootstrap = Some(hint_cfg);
-                    outcome = BootstrapLoadOutcome::ImportedFromHint {
-                        source: hint_path,
-                        updated: was_existing,
-                    };
-                } else if recorded_hash.is_none() {
-                    let _ = write_atomic_private(
-                        &config_dir.join(HINT_HASH_FILENAME),
-                        hint_hash.as_bytes(),
-                    );
+            evaluated.push(EvaluatedHint {
+                candidate,
+                config: hint_cfg,
+                hash: hint_hash,
+                recorded_hash,
+                should_import,
+            });
+        }
+
+        if let Some(winner_idx) = evaluated.iter().position(|entry| entry.should_import) {
+            let winner = &evaluated[winner_idx];
+            persist_bootstrap(&config_dir, &winner.config)?;
+            write_atomic_private(&winner.candidate.hash_path, winner.hash.as_bytes())?;
+            bootstrap = Some(winner.config.clone());
+            outcome = BootstrapLoadOutcome::ImportedFromHint {
+                source: winner.candidate.path.clone(),
+                updated: had_stored_bootstrap,
+            };
+
+            for (idx, other) in evaluated.iter().enumerate() {
+                if idx != winner_idx
+                    && (other.recorded_hash.as_deref() != Some(other.hash.as_str())
+                        || !other.candidate.hash_path.is_file())
+                {
+                    let _ =
+                        write_atomic_private(&other.candidate.hash_path, other.hash.as_bytes());
+                }
+            }
+        } else {
+            for entry in &evaluated {
+                if entry.recorded_hash.as_deref() != Some(entry.hash.as_str())
+                    || !entry.candidate.hash_path.is_file()
+                {
+                    let _ =
+                        write_atomic_private(&entry.candidate.hash_path, entry.hash.as_bytes());
                 }
             }
         }
@@ -154,8 +169,17 @@ impl ConfigStore {
         &mut self,
         file_path: impl AsRef<Path>,
     ) -> Result<BootstrapConfig, ClientError> {
-        let cfg = parse_and_validate_bootstrap_file(file_path.as_ref())?;
+        let file_path = file_path.as_ref();
+        let (cfg, file_hash) = parse_validate_and_hash_bootstrap_file(file_path)?;
         persist_bootstrap(&self.config_dir, &cfg)?;
+        for candidate in
+            collect_hint_candidates(&self.config_dir, self.bootstrap_hint_dir.as_deref())
+        {
+            if paths_refer_to_same_location(file_path, &candidate.path) {
+                let _ = write_atomic_private(&candidate.hash_path, file_hash.as_bytes());
+                break;
+            }
+        }
         self.bootstrap = Some(cfg.clone());
         Ok(cfg)
     }
@@ -344,12 +368,96 @@ pub fn derive_local_rule_id(
     format!("auto-{}", &hex_full[..16])
 }
 
-fn parse_and_validate_bootstrap_file(path: &Path) -> Result<BootstrapConfig, ClientError> {
-    let raw = fs::read(path).map_err(|source| ClientError::ConfigRead {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let cfg: BootstrapConfig = serde_json::from_slice(&raw).map_err(|source| {
+#[derive(Debug, Clone)]
+struct HintCandidate {
+    path: PathBuf,
+    hash_path: PathBuf,
+    fallback_hash_path: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+struct EvaluatedHint {
+    candidate: HintCandidate,
+    config: BootstrapConfig,
+    hash: String,
+    recorded_hash: Option<String>,
+    should_import: bool,
+}
+
+fn collect_hint_candidates(
+    config_dir: &Path,
+    effective_hint_dir: Option<&Path>,
+) -> Vec<HintCandidate> {
+    let config_hint_path = config_dir.join(BOOTSTRAP_HINT_FILENAME);
+    let config_hash_path = config_dir.join(CONFIG_HINT_HASH_FILENAME);
+    let sibling_hash_path = config_dir.join(HINT_HASH_FILENAME);
+
+    let mut candidates = Vec::with_capacity(2);
+
+    if let Some(hint_dir) = effective_hint_dir {
+        if paths_refer_to_same_location(hint_dir, config_dir) {
+            candidates.push(HintCandidate {
+                path: config_hint_path,
+                hash_path: config_hash_path,
+                fallback_hash_path: Some(sibling_hash_path),
+            });
+            return candidates;
+        }
+
+        let sibling_hint_path = hint_dir.join(BOOTSTRAP_HINT_FILENAME);
+        if sibling_hint_path.is_file()
+            && config_hint_path.is_file()
+            && paths_refer_to_same_location(&sibling_hint_path, &config_hint_path)
+        {
+            candidates.push(HintCandidate {
+                path: config_hint_path,
+                hash_path: config_hash_path,
+                fallback_hash_path: Some(sibling_hash_path),
+            });
+            return candidates;
+        }
+
+        candidates.push(HintCandidate {
+            path: sibling_hint_path,
+            hash_path: sibling_hash_path,
+            fallback_hash_path: None,
+        });
+    }
+
+    candidates.push(HintCandidate {
+        path: config_hint_path,
+        hash_path: config_hash_path,
+        fallback_hash_path: None,
+    });
+
+    candidates
+}
+
+fn read_recorded_hint_hash(candidate: &HintCandidate) -> Result<Option<String>, ClientError> {
+    if let Some(hash) = read_optional_trimmed(&candidate.hash_path)? {
+        return Ok(Some(hash));
+    }
+    if let Some(ref fallback) = candidate.fallback_hash_path {
+        return read_optional_trimmed(fallback);
+    }
+    Ok(None)
+}
+
+fn paths_refer_to_same_location(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn parse_and_validate_bootstrap_bytes(
+    path: &Path,
+    raw: &[u8],
+) -> Result<BootstrapConfig, ClientError> {
+    let cfg: BootstrapConfig = serde_json::from_slice(raw).map_err(|source| {
         ClientError::JsonParse {
             path: path.to_path_buf(),
             source,
@@ -357,6 +465,25 @@ fn parse_and_validate_bootstrap_file(path: &Path) -> Result<BootstrapConfig, Cli
     })?;
     cfg.validate()?;
     Ok(cfg)
+}
+
+fn parse_validate_and_hash_bootstrap_file(
+    path: &Path,
+) -> Result<(BootstrapConfig, String), ClientError> {
+    let raw = fs::read(path).map_err(|source| ClientError::ConfigRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let cfg = parse_and_validate_bootstrap_bytes(path, &raw)?;
+    Ok((cfg, sha256_hex(&raw)))
+}
+
+fn parse_and_validate_bootstrap_file(path: &Path) -> Result<BootstrapConfig, ClientError> {
+    let raw = fs::read(path).map_err(|source| ClientError::ConfigRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    parse_and_validate_bootstrap_bytes(path, &raw)
 }
 
 fn load_stored_bootstrap(config_dir: &Path) -> Result<Option<BootstrapConfig>, ClientError> {
@@ -622,5 +749,222 @@ mod tests {
         assert_eq!(v6a, v6b);
         portgate_protocol::validate_local_rule_id(&a).unwrap();
         portgate_protocol::validate_local_rule_id(&v6a).unwrap();
+    }
+
+    #[test]
+    fn auto_imports_bootstrap_from_config_dir_rotates_and_respects_manual_import() {
+        let config_tmp = TempDir::new().unwrap();
+        let config_hint = config_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let cfg_v1 = sample_bootstrap("id-linux-001", "linux-script-secret-v1");
+        fs::write(&config_hint, serde_json::to_vec_pretty(&cfg_v1).unwrap()).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&config_hint, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        // Only `config_dir/portgate-bootstrap.json` exists (no sibling hint directory passed).
+        let (store1, outcome1) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(
+            outcome1,
+            BootstrapLoadOutcome::ImportedFromHint {
+                source: config_hint.clone(),
+                updated: false,
+            }
+        );
+        assert_eq!(store1.bootstrap(), Some(&cfg_v1));
+        assert!(Uuid::parse_str(store1.instance_id()).is_ok());
+
+        // Verify strict 0600 permissions on stored bootstrap.json and instance_id on Unix.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let stored_mode = fs::metadata(config_tmp.path().join(STORED_BOOTSTRAP_FILENAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(stored_mode, 0o600);
+            let id_mode = fs::metadata(config_tmp.path().join(INSTANCE_ID_FILENAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(id_mode, 0o600);
+        }
+
+        // Subsequent start with unchanged `config_dir/portgate-bootstrap.json` reuses stored config.
+        let (mut store2, outcome2) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(outcome2, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store2.bootstrap(), Some(&cfg_v1));
+        assert_eq!(store2.instance_id(), store1.instance_id());
+
+        // Manual import switches to another identity while keeping instance_id.
+        let manual_tmp = TempDir::new().unwrap();
+        let manual_file = manual_tmp.path().join("manual-switch.json");
+        let cfg_manual = sample_bootstrap("id-manual-002", "manual-secret-v2");
+        fs::write(&manual_file, serde_json::to_vec_pretty(&cfg_manual).unwrap()).unwrap();
+        let imported = store2.import_bootstrap(&manual_file).unwrap();
+        assert_eq!(imported, cfg_manual);
+
+        // Restarting with the untouched `config_dir/portgate-bootstrap.json` must NOT overwrite
+        // the manually imported identity.
+        let (store3, outcome3) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(outcome3, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store3.bootstrap(), Some(&cfg_manual));
+        assert_eq!(store3.instance_id(), store1.instance_id());
+
+        // Updating `config_dir/portgate-bootstrap.json` with rotated credentials automatically
+        // triggers re-import on the next startup.
+        let cfg_rotated = sample_bootstrap("id-linux-001", "linux-script-secret-rotated-v3");
+        fs::write(
+            &config_hint,
+            serde_json::to_vec_pretty(&cfg_rotated).unwrap(),
+        )
+        .unwrap();
+        let (store4, outcome4) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(
+            outcome4,
+            BootstrapLoadOutcome::ImportedFromHint {
+                source: config_hint.clone(),
+                updated: true,
+            }
+        );
+        assert_eq!(store4.bootstrap(), Some(&cfg_rotated));
+        assert_eq!(store4.instance_id(), store1.instance_id());
+
+        // Follow-up start stays stable with LoadedExisting.
+        let (store5, outcome5) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(outcome5, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store5.bootstrap(), Some(&cfg_rotated));
+    }
+
+    #[test]
+    fn deduplicates_when_bootstrap_hint_dir_equals_config_dir() {
+        let config_tmp = TempDir::new().unwrap();
+        let hint_file = config_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let cfg_v1 = sample_bootstrap("id-same-dir", "same-dir-secret-v1");
+        fs::write(&hint_file, serde_json::to_vec_pretty(&cfg_v1).unwrap()).unwrap();
+
+        let candidates = collect_hint_candidates(config_tmp.path(), Some(config_tmp.path()));
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].path, hint_file);
+
+        let (mut store1, outcome1) = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(config_tmp.path().to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome1,
+            BootstrapLoadOutcome::ImportedFromHint {
+                source: hint_file.clone(),
+                updated: false,
+            }
+        );
+        assert_eq!(store1.bootstrap(), Some(&cfg_v1));
+
+        // Manual override remains intact whether next startup passes hint_dir == config_dir or None.
+        let manual_tmp = TempDir::new().unwrap();
+        let manual_file = manual_tmp.path().join("override.json");
+        let cfg_manual = sample_bootstrap("id-override", "override-secret");
+        fs::write(&manual_file, serde_json::to_vec_pretty(&cfg_manual).unwrap()).unwrap();
+        store1.import_bootstrap(&manual_file).unwrap();
+
+        let (store2, outcome2) = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(config_tmp.path().to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(outcome2, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store2.bootstrap(), Some(&cfg_manual));
+
+        let (store3, outcome3) =
+            ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None).unwrap();
+        assert_eq!(outcome3, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store3.bootstrap(), Some(&cfg_manual));
+    }
+
+    #[test]
+    fn config_dir_hint_and_sibling_hint_coexist_without_ping_pong() {
+        let config_tmp = TempDir::new().unwrap();
+        let sibling_tmp = TempDir::new().unwrap();
+
+        let sibling_hint = sibling_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let config_hint = config_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let cfg_sibling = sample_bootstrap("id-sibling", "sibling-secret-v1");
+        let cfg_linux = sample_bootstrap("id-linux", "linux-script-secret-v2");
+
+        // Initial start imports from sibling hint dir.
+        fs::write(
+            &sibling_hint,
+            serde_json::to_vec_pretty(&cfg_sibling).unwrap(),
+        )
+        .unwrap();
+        let (store1, outcome1) = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(sibling_tmp.path().to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome1,
+            BootstrapLoadOutcome::ImportedFromHint {
+                source: sibling_hint.clone(),
+                updated: false,
+            }
+        );
+        assert_eq!(store1.bootstrap(), Some(&cfg_sibling));
+
+        // Running the Linux bootstrap script places a new config in `config_dir/portgate-bootstrap.json`
+        // while the read-only sibling hint remains untouched.
+        fs::write(&config_hint, serde_json::to_vec_pretty(&cfg_linux).unwrap()).unwrap();
+        let (store2, outcome2) = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(sibling_tmp.path().to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome2,
+            BootstrapLoadOutcome::ImportedFromHint {
+                source: config_hint.clone(),
+                updated: true,
+            }
+        );
+        assert_eq!(store2.bootstrap(), Some(&cfg_linux));
+
+        // Subsequent restarts stay on `cfg_linux` without ping-ponging back to `cfg_sibling`.
+        let (store3, outcome3) = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(sibling_tmp.path().to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(outcome3, BootstrapLoadOutcome::LoadedExisting);
+        assert_eq!(store3.bootstrap(), Some(&cfg_linux));
+    }
+
+    #[test]
+    fn rejects_invalid_bootstrap_in_config_dir_without_persisting() {
+        let config_tmp = TempDir::new().unwrap();
+        let config_hint = config_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let mut invalid = sample_bootstrap("id-bad", "short");
+        invalid.server_port = 0;
+        fs::write(&config_hint, serde_json::to_vec_pretty(&invalid).unwrap()).unwrap();
+
+        let err = ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None)
+            .expect_err("invalid config_dir bootstrap must fail schema validation");
+        assert!(matches!(err, ClientError::Validation(_)));
+        assert!(!config_tmp.path().join(STORED_BOOTSTRAP_FILENAME).exists());
+
+        fs::write(&config_hint, b"{not valid json").unwrap();
+        let err = ConfigStore::load_or_init(Some(config_tmp.path().to_path_buf()), None)
+            .expect_err("malformed config_dir bootstrap JSON must fail");
+        assert!(matches!(err, ClientError::JsonParse { .. }));
+        assert!(!config_tmp.path().join(STORED_BOOTSTRAP_FILENAME).exists());
     }
 }
