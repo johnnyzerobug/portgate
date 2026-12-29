@@ -1,0 +1,5 @@
+# Generated release artifacts and temporary staging directories
+dist/
+tmp/
+.tmp/
+*.tmp
