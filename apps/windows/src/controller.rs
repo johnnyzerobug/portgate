@@ -756,6 +756,30 @@ impl AppStateMachine {
     }
 }
 
+/// Detects whether `exe_dir` appears to be an OS temporary archive-preview extraction folder
+/// (for example Windows Explorer opening a `.zip` without extracting and launching `portgate.exe`
+/// from `%TEMP%\Temp1_portgate-...zip\`, or WinRAR/7-Zip direct-run temp directories).
+pub fn is_likely_temp_zip_preview_dir(exe_dir: &Path, temp_dir: &Path) -> bool {
+    let exe_norm = exe_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let temp_norm = temp_dir
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    if temp_norm.is_empty() {
+        return false;
+    }
+    let Some(rest) = exe_norm.strip_prefix(&temp_norm) else {
+        return false;
+    };
+    if !rest.starts_with('/') {
+        return false;
+    }
+    rest.split('/').filter(|seg| !seg.is_empty()).any(|seg| {
+        seg.ends_with(".zip") || seg.starts_with("rar$ex") || seg.starts_with("7zo")
+    })
+}
+
 /// Resolves optional `config_dir` and `bootstrap_hint_dir` honoring explicit args first,
 /// then environment variable overrides (`PORTGATE_CONFIG_DIR`, `PORTGATE_BOOTSTRAP_HINT_DIR`),
 /// and otherwise falling back to `portgate-client-core` defaults (`%LOCALAPPDATA%\PortGate`
@@ -850,7 +874,7 @@ impl LiveController {
 
         let options = ClientCoreOptions {
             config_dir: resolved_config,
-            bootstrap_hint_dir: resolved_hint,
+            bootstrap_hint_dir: resolved_hint.clone(),
             state_callback: Some(state_callback),
             log_callback: Some(log_callback),
             ..Default::default()
@@ -864,12 +888,35 @@ impl LiveController {
         let initial_logs = core.recent_logs();
         let version_label = format!("v{}", env!("CARGO_PKG_VERSION"));
 
-        let sm = Arc::new(Mutex::new(AppStateMachine::new(
+        let mut initial_sm = AppStateMachine::new(
             version_label,
-            initial_snapshot,
+            initial_snapshot.clone(),
             saved_drafts,
-            initial_logs,
-        )));
+            initial_logs.clone(),
+        );
+        if !initial_snapshot.identity.loaded {
+            let launched_from_zip_preview = resolved_hint.is_none()
+                && std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                    .is_some_and(|dir| is_likely_temp_zip_preview_dir(&dir, &std::env::temp_dir()));
+            if launched_from_zip_preview {
+                initial_sm.set_banner(
+                    BannerKind::Warning,
+                    "检测到当前直接从压缩包预览运行，系统未释放同级引导配置；请先将 ZIP 全部解压到文件夹后再打开，即可自动导入标识。",
+                );
+            } else if initial_logs.iter().any(|ev| {
+                ev.module == "config"
+                    && ev.level == portgate_protocol::LogLevel::Warn
+                    && ev.message.to_ascii_lowercase().contains("permission denied")
+            }) {
+                initial_sm.set_banner(
+                    BannerKind::Warning,
+                    "无法读取同级引导配置（权限不足），请检查目录权限或点击「导入标识」手动选择 portgate-bootstrap.json。",
+                );
+            }
+        }
+        let sm = Arc::new(Mutex::new(initial_sm));
 
         *state_slot.write() = Some(Arc::clone(&sm));
 

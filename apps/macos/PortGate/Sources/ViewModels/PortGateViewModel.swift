@@ -258,6 +258,17 @@ public final class PortGateViewModel: ObservableObject {
         if logs.count > Self.maxRetainedLogs {
             logs.removeFirst(logs.count - Self.maxRetainedLogs)
         }
+        if !isIdentityLoaded,
+           statusBanner == nil,
+           event.module == "config",
+           event.level == .warn,
+           event.message.lowercased().contains("permission denied")
+        {
+            statusBanner = StatusBanner(
+                kind: .warning,
+                message: "系统拒绝了同级目录的自动读取权限，请允许访问下载目录，或手动点击「导入标识」/拖入 portgate-bootstrap.json"
+            )
+        }
     }
 
     public func clearDisplayedLogs() {

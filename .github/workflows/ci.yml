@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  packaging-scripts:
+    name: Packaging Scripts Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash syntax of packaging scripts
+        run: bash -n packaging/scripts/*.sh
+
+  web:
+    name: Web Console (Typecheck, Lint, Test, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm --dir web install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm --dir web run typecheck
+      - name: Lint
+        run: pnpm --dir web run lint
+      - name: Unit tests
+        run: pnpm --dir web run test
+      - name: Production build
+        run: pnpm --dir web run build
+      - name: Upload built web/dist for downstream jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  rust-workspace:
+    name: Rust Workspace (Check & Test)
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built web/dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cargo check (zero warnings)
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo check --locked --workspace --all-targets
+      - name: Cargo test
+        run: cargo test --locked --workspace
+
+  windows-client:
+    name: Windows Client (Check & Test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/windows
+      - name: Cargo check (zero warnings)
+        working-directory: apps/windows
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo check --locked --all-targets
+      - name: Cargo test
+        working-directory: apps/windows
+        run: cargo test --locked
+
+  macos-client:
+    name: macOS Client (FFI Build & SwiftUI Tests)
+    needs: web
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built web/dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build portgate-client-ffi static library
+        run: ./apps/macos/scripts/build_ffi.sh
+      - name: Pre-build portgate-server for SwiftUI E2E tests
+        run: cargo build --locked -p portgate-server --bin portgate-server
+      - name: Run Xcode PortGateTests
+        run: |
+          xcodebuild test \
+            -project apps/macos/PortGate.xcodeproj \
+            -scheme PortGate \
+            -sdk macosx \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGN_IDENTITY=-

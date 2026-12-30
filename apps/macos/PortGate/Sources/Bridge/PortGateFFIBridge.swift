@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PortGateFFI
 
@@ -54,18 +55,75 @@ public enum PortGatePaths {
             .appendingPathComponent("Library/Application Support/PortGate")
     }
 
+    /// Resolves the true untranslocated on-disk bundle URL if macOS Gatekeeper launched
+    /// the `.app` from a randomized read-only App Translocation mount.
+    ///
+    /// When a user downloads a PortGate ZIP from a browser, extracts it, and launches
+    /// `PortGate.app` directly, macOS mounts only `PortGate.app` under a temporary
+    /// `/private/var/folders/.../AppTranslocation/<UUID>/d/` path, hiding the sibling
+    /// `portgate-bootstrap.json`. Resolving the original URL restores the real extraction
+    /// directory so automatic sibling bootstrap import succeeds without modifying the signed `.app`.
+    public static func resolveOriginalBundleURL(_ bundleURL: URL) -> URL {
+        guard let handle = dlopen(
+            "/System/Library/Frameworks/Security.framework/Security",
+            RTLD_LAZY | RTLD_LOCAL
+        ) else {
+            return bundleURL
+        }
+        defer { dlclose(handle) }
+
+        typealias IsTranslocatedFn = @convention(c) (
+            CFURL,
+            UnsafeMutablePointer<Bool>,
+            UnsafeMutablePointer<Unmanaged<CFError>?>?
+        ) -> UInt8
+
+        typealias CreateOriginalPathFn = @convention(c) (
+            CFURL,
+            UnsafeMutablePointer<Unmanaged<CFError>?>?
+        ) -> Unmanaged<CFURL>?
+
+        guard let isTranslocatedSym = dlsym(handle, "SecTranslocateIsTranslocatedURL"),
+              let createOriginalSym = dlsym(handle, "SecTranslocateCreateOriginalPathForURL")
+        else {
+            return bundleURL
+        }
+
+        let isTranslocatedFn = unsafeBitCast(isTranslocatedSym, to: IsTranslocatedFn.self)
+        let createOriginalFn = unsafeBitCast(createOriginalSym, to: CreateOriginalPathFn.self)
+
+        var isTranslocated = false
+        var checkError: Unmanaged<CFError>?
+        let checked = isTranslocatedFn(bundleURL as CFURL, &isTranslocated, &checkError)
+        checkError?.release()
+        guard checked != 0, isTranslocated else {
+            return bundleURL
+        }
+
+        var resolveError: Unmanaged<CFError>?
+        guard let originalUnmanaged = createOriginalFn(bundleURL as CFURL, &resolveError) else {
+            resolveError?.release()
+            return bundleURL
+        }
+        resolveError?.release()
+        return originalUnmanaged.takeRetainedValue() as URL
+    }
+
     /// Resolves the read-only sibling directory scanned for `portgate-bootstrap.json`
-    /// (`Bundle.main.bundleURL.deletingLastPathComponent()`), honoring `PORTGATE_BOOTSTRAP_HINT_DIR`.
+    /// (`Bundle.main.bundleURL.deletingLastPathComponent()` after untranslocating Gatekeeper
+    /// App Translocation when active), honoring `PORTGATE_BOOTSTRAP_HINT_DIR`.
     public static func resolveBootstrapHintDir(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        bundleURL: URL = Bundle.main.bundleURL
+        bundleURL: URL = Bundle.main.bundleURL,
+        resolveTranslocatedURL: (URL) -> URL = PortGatePaths.resolveOriginalBundleURL
     ) -> String {
         if let override = environment[bootstrapHintDirEnvKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !override.isEmpty
         {
             return override
         }
-        return bundleURL.deletingLastPathComponent().path
+        let effectiveBundleURL = resolveTranslocatedURL(bundleURL)
+        return effectiveBundleURL.deletingLastPathComponent().path
     }
 }
 

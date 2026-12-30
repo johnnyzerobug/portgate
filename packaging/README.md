@@ -21,6 +21,7 @@ packaging/
     ├── build-all.sh            # 一键编排全平台构建并自动生成与校验发布清单
     ├── generate-manifest.sh    # 生成 SHA256SUMS.txt 与 manifest.json，支持独立验签模式
     ├── register-artifacts.sh   # 自动登录 portgate-server 批量上传并逐位校验预签名制品
+    ├── deploy-server.sh        # 通过 SSH 原子替换远程 systemd 服务端，含探活与失败自动回滚
     └── verify-delivery.sh      # 端到端交付验收套件（零篡改 ZIP、macOS 验签、Docker 静态运行、一次性脚本）
 ```
 
@@ -142,3 +143,14 @@ PORTGATE_ADMIN_PASSWORD='YourStrongAdminPassword' \
 ```
 
 该脚本在真实单二进制 `portgate-server` 上完成：三端真实制品上传与动态交付包下载、Windows PE32+ x86-64 交付包逐字节与引导配置校验、**macOS 27 原生 `PortGate.app`（只读目录自动导入）与 Linux `FROM scratch` 静态容器客户端在同一标识下并行在线**（校验 `/api/v1/overview` 多节点地图与实时 TCP/UDP 转发），以及 `manual` 标识的新会话审批、IPC 续期审批、三级来源 IP 白名单与管理员强断 + 端口冷却全链路验证。
+
+---
+
+## GitHub Actions CI/CD 流水线
+
+- **CI（`.github/workflows/ci.yml`）**：在推送 `main` 或发起 PR 时自动执行 Web 前端检查与单测、Rust Workspace 编译与测试、Windows 客户端测试、macOS FFI + SwiftUI XCTest 以及打包脚本语法校验。
+- **Release & Deploy（`.github/workflows/release-deploy.yml`）**：在推送版本标签（`v*`）或手动触发（`workflow_dispatch`）时，并行构建静态 Linux `x86_64` 服务端（内嵌前端）、macOS Apple Silicon（`arm64`）与 Windows `amd64` 客户端，校验并发布 GitHub Release，随后调用 `deploy-server.sh` 原子部署服务端（失败自动回滚）并通过 `register-artifacts.sh` 自动上传激活两端客户端制品。
+- **所需 GitHub Secrets**：
+  - 服务端部署：`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS`
+  - 客户端制品自动注册：`PORTGATE_SERVER_URL`、`PORTGATE_ADMIN_USER`、`PORTGATE_ADMIN_PASSWORD`、`PORTGATE_SERVER_INSECURE`
+  - 可选正式代码签名：macOS（`MACOS_CODESIGN_P12_BASE64`、`MACOS_CODESIGN_P12_PASSWORD`、`MACOS_CODESIGN_IDENTITY`、`MACOS_APPLE_ID`、`MACOS_TEAM_ID`、`MACOS_APP_SPECIFIC_PASSWORD`）；Windows（`WINDOWS_SIGN_CERT_BASE64`、`WINDOWS_SIGN_PASSWORD`、`WINDOWS_TIMESTAMP_URL`）

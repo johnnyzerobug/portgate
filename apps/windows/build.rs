@@ -13,8 +13,26 @@ fn main() {
         .expect("failed to compile ui/main_window.slint");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_windows_manifest();
+        if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            embed_windows_manifest_msvc();
+        } else {
+            embed_windows_manifest();
+        }
     }
+}
+
+fn embed_windows_manifest_msvc() {
+    let manifest_dir = PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
+    );
+    let manifest_path = manifest_dir
+        .join("assets")
+        .join("portgate-desktop.exe.manifest");
+    println!("cargo:rustc-link-arg-bin=portgate-desktop=/MANIFEST:EMBED");
+    println!(
+        "cargo:rustc-link-arg-bin=portgate-desktop=/MANIFESTINPUT:{}",
+        manifest_path.display()
+    );
 }
 
 fn embed_windows_manifest() {

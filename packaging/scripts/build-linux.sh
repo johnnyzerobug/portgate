@@ -295,6 +295,7 @@ build_one_native() {
 
     if cc_bin="$(musl_gcc_for_arch "${arch}" 2>/dev/null)"; then
         linker="${cc_bin}"
+        rustflags="${rustflags} -C link-arg=-no-pie"
         if command -v "${triple%-unknown-*}-ar" >/dev/null 2>&1; then
             ar_bin="$(command -v "${triple%-unknown-*}-ar")"
         elif command -v ar >/dev/null 2>&1; then
@@ -346,11 +347,15 @@ build_one_docker() {
     fi
 
     local target_dir_rel="target/docker-musl-${arch}"
+    local cargo_home_host="${CARGO_HOME:-${HOME}/.cargo}"
+    mkdir -p "${cargo_home_host}/registry" "${cargo_home_host}/git"
     log_info "Docker musl build: ${pkg} -> ${triple} (platform=linux/${arch}, image=${DOCKER_IMAGE})"
 
     docker run --rm \
         --platform "linux/${arch}" \
         -v "${PORTGATE_REPO_ROOT}:/work" \
+        -v "${cargo_home_host}/registry:/usr/local/cargo/registry" \
+        -v "${cargo_home_host}/git:/usr/local/cargo/git" \
         -w /work \
         -e "CARGO_TARGET_DIR=/work/${target_dir_rel}" \
         -e "RUSTFLAGS=${rustflags}" \

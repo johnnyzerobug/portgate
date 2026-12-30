@@ -121,6 +121,11 @@ log_info "Building apps/windows (version=${VERSION}, target=${RUST_TARGET})"
         if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-}" ]] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
             export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc"
         fi
+    elif [[ "${RUST_TARGET}" == "x86_64-pc-windows-msvc" ]]; then
+        # Statically link the MSVC C runtime so the standalone .exe never requires VCRUNTIME140.dll.
+        if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-}" ]]; then
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+        fi
     fi
 
     # Reference variables so shellcheck sees intentional dynamic target naming if extended later.
@@ -188,7 +193,7 @@ else
     log_info "No WINDOWS_SIGN_HOOK or WINDOWS_SIGN_CERT configured; skipping Authenticode signing"
 fi
 
-# Verify PE32+ x86-64 format via `file`
+# Verify PE32+ x86-64 format via `file` and embedded asInvoker manifest
 FILE_DESC="$(file "${OUT_EXE}")"
 log_info "file check: ${FILE_DESC}"
 if ! printf '%s\n' "${FILE_DESC}" | grep -q "PE32+"; then
@@ -197,6 +202,10 @@ fi
 if ! printf '%s\n' "${FILE_DESC}" | grep -qiE "x86-64|AMD64"; then
     die "Windows artifact is not x86-64/AMD64 architecture: ${FILE_DESC}"
 fi
+if ! LC_ALL=C grep -q 'level="asInvoker"' "${OUT_EXE}"; then
+    die "Windows artifact is missing embedded asInvoker UAC manifest: ${OUT_EXE}"
+fi
+log_info "manifest check: embedded asInvoker verified"
 
 SIZE="$(file_size_bytes "${OUT_EXE}")"
 SHA="$(sha256_file "${OUT_EXE}")"

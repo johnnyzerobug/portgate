@@ -57,6 +57,7 @@ pub struct ConfigStore {
     instance_id: String,
     bootstrap: Option<BootstrapConfig>,
     draft_mappings: Vec<MappingRuleInput>,
+    load_warnings: Vec<String>,
 }
 
 impl ConfigStore {
@@ -85,12 +86,37 @@ impl ConfigStore {
 
         let candidates = collect_hint_candidates(&config_dir, effective_hint_dir.as_deref());
         let mut evaluated = Vec::with_capacity(candidates.len());
+        let mut load_warnings = Vec::new();
 
         for candidate in candidates {
-            if !candidate.path.is_file() {
-                continue;
+            match fs::metadata(&candidate.path) {
+                Ok(meta) if meta.is_file() => {}
+                Ok(_) => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                    load_warnings.push(format!(
+                        "permission denied while checking bootstrap hint '{}': {err}",
+                        candidate.path.display()
+                    ));
+                    continue;
+                }
+                Err(_) => continue,
             }
-            let (hint_cfg, hint_hash) = parse_validate_and_hash_bootstrap_file(&candidate.path)?;
+
+            let (hint_cfg, hint_hash) = match parse_validate_and_hash_bootstrap_file(&candidate.path)
+            {
+                Ok(parsed) => parsed,
+                Err(ClientError::ConfigRead { source, .. })
+                    if source.kind() == std::io::ErrorKind::PermissionDenied =>
+                {
+                    load_warnings.push(format!(
+                        "permission denied while reading bootstrap hint '{}': {source}",
+                        candidate.path.display()
+                    ));
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             let recorded_hash = read_recorded_hint_hash(&candidate)?;
 
             let should_import = match &bootstrap {
@@ -158,6 +184,7 @@ impl ConfigStore {
                 instance_id,
                 bootstrap,
                 draft_mappings,
+                load_warnings,
             },
             outcome,
         ))
@@ -235,6 +262,12 @@ impl ConfigStore {
     /// Returns the locally persisted draft mappings.
     pub fn draft_mappings(&self) -> &[MappingRuleInput] {
         &self.draft_mappings
+    }
+
+    /// Returns any non-fatal warnings encountered while scanning bootstrap hint sources
+    /// (for example, OS permission denial when accessing a download directory).
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     /// Produces a strictly redacted JSON diagnostic summary (never exposes `identity_secret`).
@@ -966,5 +999,41 @@ mod tests {
             .expect_err("malformed config_dir bootstrap JSON must fail");
         assert!(matches!(err, ClientError::JsonParse { .. }));
         assert!(!config_tmp.path().join(STORED_BOOTSTRAP_FILENAME).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_denied_sibling_hint_degrades_gracefully_with_warning() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        // Root bypasses chmod 0o000 checks on Unix; skip permission-denial assertion under uid 0.
+        if fs::metadata("/proc/self")
+            .map(|m| m.uid() == 0)
+            .unwrap_or(false)
+            || std::env::var("USER").as_deref() == Ok("root")
+        {
+            return;
+        }
+
+        let config_tmp = TempDir::new().unwrap();
+        let hint_tmp = TempDir::new().unwrap();
+        let hint_file = hint_tmp.path().join(BOOTSTRAP_HINT_FILENAME);
+        let cfg = sample_bootstrap("id-perm", "perm-secret-token");
+        fs::write(&hint_file, serde_json::to_vec_pretty(&cfg).unwrap()).unwrap();
+        fs::set_permissions(&hint_file, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = ConfigStore::load_or_init(
+            Some(config_tmp.path().to_path_buf()),
+            Some(hint_tmp.path().to_path_buf()),
+        );
+
+        // Restore permissions before asserting so TempDir always cleans up cleanly.
+        let _ = fs::set_permissions(&hint_file, fs::Permissions::from_mode(0o644));
+
+        let (store, outcome) = result.expect("permission denied on sibling hint should not abort startup");
+        assert_eq!(outcome, BootstrapLoadOutcome::NotConfigured);
+        assert!(store.bootstrap().is_none());
+        assert_eq!(store.load_warnings().len(), 1);
+        assert!(store.load_warnings()[0].contains("permission denied"));
     }
 }

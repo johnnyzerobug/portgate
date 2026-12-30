@@ -262,6 +262,10 @@ impl ClientCore {
             logs.register_secret(&cfg.identity_secret);
         }
 
+        for warning in store.load_warnings() {
+            logs.warn("config", warning);
+        }
+
         match &load_outcome {
             BootstrapLoadOutcome::ImportedFromHint { source, updated } => {
                 logs.info(

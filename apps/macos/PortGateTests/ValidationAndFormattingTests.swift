@@ -137,4 +137,27 @@ final class ValidationAndFormattingTests: XCTestCase {
             "/tmp/custom-cfg"
         )
     }
+
+    func testBootstrapHintDirResolvesGatekeeperAppTranslocation() {
+        let translocatedURL = URL(
+            fileURLWithPath: "/private/var/folders/ab/cd/T/AppTranslocation/11111111-2222-3333-4444-555555555555/d/PortGate.app"
+        )
+        let originalURL = URL(
+            fileURLWithPath: "/Users/ops/Downloads/portgate-plant-a-macos-arm64/PortGate.app"
+        )
+
+        let resolved = PortGatePaths.resolveBootstrapHintDir(
+            environment: [:],
+            bundleURL: translocatedURL,
+            resolveTranslocatedURL: { input in
+                XCTAssertEqual(input, translocatedURL)
+                return originalURL
+            }
+        )
+        XCTAssertEqual(resolved, "/Users/ops/Downloads/portgate-plant-a-macos-arm64")
+
+        // Non-translocated real paths pass through Security.framework unchanged
+        let normalURL = URL(fileURLWithPath: "/Applications")
+        XCTAssertEqual(PortGatePaths.resolveOriginalBundleURL(normalURL), normalURL)
+    }
 }

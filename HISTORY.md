@@ -5,6 +5,23 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-30
+
+### Added
+- **GitHub Actions CI/CD Pipeline (`.github/workflows/ci.yml`, `.github/workflows/release-deploy.yml`)**:
+  - Added automated CI verification on `main` pushes and pull requests across all four stacks (Web Console typecheck/lint/test/build, Rust workspace check/test, Windows client check/test, macOS FFI + SwiftUI XCTest, and packaging script syntax checks).
+  - Added tag-driven (`v*`) and manual (`workflow_dispatch`) release & deploy pipeline building static Linux `x86_64` `portgate-server` (with embedded Web UI), macOS Apple Silicon (`arm64`) `PortGate.app.zip` (with optional Developer ID signing/notarization hooks), and Windows `x86_64` standalone `.exe` (with MSVC static CRT, embedded `asInvoker` manifest, and real-Windows `--smoke-verify` gate).
+  - Added atomic systemd server deployment script (`packaging/scripts/deploy-server.sh`) with SHA-256 verification, `/api/v1/auth/status` health probing, automatic rollback on failure, GitHub Release publishing, and automatic client artifact registration on the deployed server.
+- **Windows Native MSVC Build & Temporary ZIP Preview Hint (`apps/windows/`, `packaging/scripts/build-windows.sh`)**:
+  - Added native MSVC linker manifest embedding (`/MANIFEST:EMBED` + `/MANIFESTINPUT`) and static CRT (`+crt-static`) configuration for zero-DLL-dependency Windows CI builds.
+  - Added startup detection and user guidance banner when `portgate.exe` is launched directly inside an unextracted ZIP preview temporary folder.
+
+### Fixed
+- **macOS Sibling Bootstrap Auto-Import Under Gatekeeper App Translocation (`apps/macos/`, `crates/client-core/`)**:
+  - Resolved Gatekeeper App Translocation paths via `Security.framework` (`SecTranslocateIsTranslocatedURL` / `SecTranslocateCreateOriginalPathForURL`) before locating sibling `portgate-bootstrap.json`, fixing automatic identity import when launching `PortGate.app` directly from browser-downloaded extracted ZIP directories without modifying the signed `.app` bundle.
+  - Added graceful degradation in `ConfigStore::load_or_init` when reading a sibling bootstrap hint encounters OS `PermissionDenied` (e.g., macOS TCC Downloads denial), surfacing a warning log and UI banner instead of aborting initialization.
+  - Clarified extraction-before-launch guidance in the Web Admin identity download card.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added

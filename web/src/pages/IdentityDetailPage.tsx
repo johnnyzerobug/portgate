@@ -388,7 +388,7 @@ export function IdentityDetailPage() {
             <CardDescription>
               服务端在内存中即时打包预签名客户端本体与同级{' '}
               <code className="font-mono text-slate-300">portgate-bootstrap.json</code>
-              ，保障系统代码签名完整。
+              （保障代码签名完整）；下载后请先完整解压，并在解压目录直接运行客户端即可自动导入标识。
             </CardDescription>
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

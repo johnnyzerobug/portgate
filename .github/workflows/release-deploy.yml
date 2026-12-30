@@ -1,0 +1,377 @@
+name: Release & Deploy
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      deploy_server:
+        description: Deploy static Linux server binary to private server
+        type: boolean
+        default: true
+      register_artifacts:
+        description: Register macOS arm64 and Windows amd64 client artifacts on server
+        type: boolean
+        default: true
+      create_github_release:
+        description: Create or update GitHub Release with built artifacts
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Validate Version & Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        name: Extract and verify cross-stack version parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          source packaging/scripts/common.sh
+
+          WORKSPACE_VER="$(portgate_version)"
+          WEB_VER="$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')"
+          WIN_VER="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' apps/windows/Cargo.toml)"
+          MAC_VER="$(python3 -c 'import plistlib; print(plistlib.load(open("apps/macos/PortGate/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+
+          echo "Workspace version : ${WORKSPACE_VER}"
+          echo "Web version       : ${WEB_VER}"
+          echo "Windows version   : ${WIN_VER}"
+          echo "macOS version     : ${MAC_VER}"
+
+          if [[ "${WEB_VER}" != "${WORKSPACE_VER}" || "${WIN_VER}" != "${WORKSPACE_VER}" || "${MAC_VER}" != "${WORKSPACE_VER}" ]]; then
+            echo "::error::Version mismatch across Cargo.toml (${WORKSPACE_VER}), web/package.json (${WEB_VER}), apps/windows/Cargo.toml (${WIN_VER}), apps/macos/Info.plist (${MAC_VER})"
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VER="${TAG_NAME#v}"
+            if [[ "${TAG_VER}" != "${WORKSPACE_VER}" ]]; then
+              echo "::error::Git tag '${TAG_NAME}' does not match workspace version '${WORKSPACE_VER}'"
+              exit 1
+            fi
+          else
+            TAG_NAME="v${WORKSPACE_VER}"
+          fi
+
+          echo "version=${WORKSPACE_VER}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+
+  build-server:
+    name: Build Server (Linux x86_64 Static + Embedded Web)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build and test Web UI static bundle
+        run: ./packaging/scripts/build-web.sh --check
+      - name: Cache Cargo registry and Docker musl build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/docker-musl-amd64
+          key: server-musl-amd64-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            server-musl-amd64-
+      - name: Build static Linux x86_64 portgate-server
+        run: |
+          ./packaging/scripts/build-linux.sh \
+            --target amd64 \
+            --server-only \
+            --backend docker \
+            --out-dir dist/server
+      - name: Verify server binary execution and version
+        run: |
+          BIN="dist/server/portgate-server-${{ needs.prepare.outputs.version }}-linux-amd64"
+          "${BIN}" --version
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-amd64
+          path: dist/server/portgate-server-${{ needs.prepare.outputs.version }}-linux-amd64
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos-client:
+    name: Build macOS Client (Apple Silicon arm64)
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Configure optional Apple Developer ID signing and notarization
+        id: apple_sign
+        env:
+          MACOS_CODESIGN_P12_BASE64: ${{ secrets.MACOS_CODESIGN_P12_BASE64 }}
+          MACOS_CODESIGN_P12_PASSWORD: ${{ secrets.MACOS_CODESIGN_P12_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          MACOS_APPLE_ID: ${{ secrets.MACOS_APPLE_ID }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          MACOS_APP_SPECIFIC_PASSWORD: ${{ secrets.MACOS_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${MACOS_CODESIGN_P12_BASE64}" && -n "${MACOS_CODESIGN_IDENTITY}" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/portgate-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_P12="${RUNNER_TEMP}/developer-id.p12"
+
+            printf '%s' "${MACOS_CODESIGN_P12_BASE64}" | base64 --decode > "${CERT_P12}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_P12}" -P "${MACOS_CODESIGN_P12_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}" "$(security default-keychain -d user | tr -d '"')"
+            rm -f "${CERT_P12}"
+
+            echo "KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "${GITHUB_ENV}"
+            echo "CODESIGN_IDENTITY=${MACOS_CODESIGN_IDENTITY}" >> "${GITHUB_ENV}"
+
+            if [[ -n "${MACOS_APPLE_ID}" && -n "${MACOS_TEAM_ID}" && -n "${MACOS_APP_SPECIFIC_PASSWORD}" ]]; then
+              xcrun notarytool store-credentials "portgate-ci-notary" \
+                --apple-id "${MACOS_APPLE_ID}" \
+                --team-id "${MACOS_TEAM_ID}" \
+                --password "${MACOS_APP_SPECIFIC_PASSWORD}" \
+                --keychain "${KEYCHAIN_PATH}"
+              echo "NOTARY_PROFILE=portgate-ci-notary" >> "${GITHUB_ENV}"
+            fi
+          else
+            echo "No Developer ID certificate secrets configured; using ad-hoc signing."
+          fi
+      - name: Build, sign, verify, and package macOS arm64 client
+        run: |
+          ./packaging/scripts/build-macos.sh \
+            --arch arm64 \
+            --out-dir dist/macos
+      - name: Clean up temporary signing keychain
+        if: always() && env.KEYCHAIN_PATH != ''
+        run: security delete-keychain "${KEYCHAIN_PATH}" || true
+      - name: Upload macOS client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-macos-arm64
+          path: dist/macos/PortGate-${{ needs.prepare.outputs.version }}-macos-arm64.app.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows-client:
+    name: Build Windows Client (x86_64 amd64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/windows
+      - name: Configure optional Windows Authenticode signing certificate
+        shell: bash
+        env:
+          WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${WINDOWS_SIGN_CERT_BASE64}" ]]; then
+            CERT_PATH="${RUNNER_TEMP}/windows-codesign.pfx"
+            printf '%s' "${WINDOWS_SIGN_CERT_BASE64}" | base64 --decode > "${CERT_PATH}"
+            echo "WINDOWS_SIGN_CERT=${CERT_PATH}" >> "${GITHUB_ENV}"
+          fi
+      - name: Build and verify Windows x86_64 client
+        shell: bash
+        env:
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          set -euo pipefail
+          ./packaging/scripts/build-windows.sh \
+            --target x86_64-pc-windows-msvc \
+            --out-dir dist/windows
+      - name: Run real Windows smoke self-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXE="dist/windows/portgate-${{ needs.prepare.outputs.version }}-windows-amd64.exe"
+          "${EXE}" --smoke-verify "win-smoke.json"
+          PY_BIN="$(command -v python || command -v python3)"
+          "${PY_BIN}" - "win-smoke.json" <<'PY'
+          import json, sys
+          rep = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert rep.get("ok") is True, rep
+          assert rep.get("tcp_probe_ok") is True, rep
+          assert rep.get("udp_probe_ok") is True, rep
+          print("[OK] Windows smoke verification passed:", json.dumps(rep))
+          PY
+          rm -f "win-smoke.json"
+      - name: Clean up temporary signing certificate
+        if: always() && env.WINDOWS_SIGN_CERT != ''
+        shell: bash
+        run: rm -f "${WINDOWS_SIGN_CERT}" || true
+      - name: Upload Windows client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-windows-amd64
+          path: dist/windows/portgate-${{ needs.prepare.outputs.version }}-windows-amd64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Generate Manifest & Publish GitHub Release
+    needs:
+      - prepare
+      - build-server
+      - build-macos-client
+      - build-windows-client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built artifacts into dist/
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate and verify SHA256SUMS.txt and manifest.json
+        run: |
+          ./packaging/scripts/generate-manifest.sh \
+            --dir dist \
+            --version "${{ needs.prepare.outputs.version }}"
+          ./packaging/scripts/generate-manifest.sh \
+            --verify \
+            --dir dist
+          ls -lh dist
+      - name: Upload unified release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+      - name: Create or update GitHub Release
+        if: github.event_name == 'push' || inputs.create_github_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* \
+              --title "PortGate ${TAG}" \
+              --generate-notes
+          fi
+
+  deploy:
+    name: Deploy Server & Register Client Artifacts
+    needs:
+      - prepare
+      - publish-release
+    if: github.event_name == 'push' || inputs.deploy_server || inputs.register_artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download unified release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist
+      - name: Re-verify bundle SHA-256 manifest before deployment
+        run: ./packaging/scripts/generate-manifest.sh --verify --dir dist
+
+      - name: Deploy portgate-server to private server
+        if: github.event_name == 'push' || inputs.deploy_server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+            echo "::error::Missing DEPLOY_HOST or DEPLOY_SSH_KEY secret for server deployment"
+            exit 1
+          fi
+
+          KEY_FILE="${RUNNER_TEMP}/portgate-deploy-key"
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          chmod 0600 "${KEY_FILE}"
+
+          DEPLOY_ARGS=(
+            --binary "dist/portgate-server-${VERSION}-linux-amd64"
+            --host "${DEPLOY_HOST}"
+            --port "${DEPLOY_PORT:-22}"
+            --user "${DEPLOY_USER:-root}"
+            --ssh-key "${KEY_FILE}"
+          )
+          if [[ -n "${DEPLOY_KNOWN_HOSTS}" ]]; then
+            KH_FILE="${RUNNER_TEMP}/known_hosts"
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "${KH_FILE}"
+            chmod 0600 "${KH_FILE}"
+            DEPLOY_ARGS+=(--known-hosts "${KH_FILE}")
+          fi
+
+          ./packaging/scripts/deploy-server.sh "${DEPLOY_ARGS[@]}"
+
+      - name: Clean up temporary SSH key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/portgate-deploy-key" "${RUNNER_TEMP}/known_hosts"
+
+      - name: Register macOS arm64 & Windows amd64 client artifacts on server
+        if: github.event_name == 'push' || inputs.register_artifacts
+        env:
+          PORTGATE_SERVER_URL: ${{ secrets.PORTGATE_SERVER_URL }}
+          PORTGATE_ADMIN_USER: ${{ secrets.PORTGATE_ADMIN_USER }}
+          PORTGATE_ADMIN_PASSWORD: ${{ secrets.PORTGATE_ADMIN_PASSWORD }}
+          PORTGATE_SERVER_INSECURE: ${{ secrets.PORTGATE_SERVER_INSECURE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PORTGATE_SERVER_URL}" ]]; then
+            echo "::warning::PORTGATE_SERVER_URL secret is not configured; skipping client artifact registration."
+            exit 0
+          fi
+          if [[ -z "${PORTGATE_ADMIN_PASSWORD}" ]]; then
+            echo "::warning::PORTGATE_ADMIN_PASSWORD secret is not configured yet; skipping automatic client artifact registration. Add PORTGATE_ADMIN_PASSWORD in GitHub Repository Secrets to enable automatic client rollout."
+            exit 0
+          fi
+
+          REG_ARGS=(
+            --server-url "${PORTGATE_SERVER_URL}"
+            --username "${PORTGATE_ADMIN_USER:-admin}"
+            --manifest dist/manifest.json
+          )
+          if [[ "${PORTGATE_SERVER_INSECURE:-true}" == "true" ]]; then
+            REG_ARGS+=(--insecure)
+          fi
+
+          ./packaging/scripts/register-artifacts.sh "${REG_ARGS[@]}"

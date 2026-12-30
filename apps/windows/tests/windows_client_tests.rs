@@ -860,3 +860,32 @@ async fn live_controller_surfaces_validation_errors_in_banner_before_network_cal
     controller.graceful_quit_async().await;
     assert!(tray.was_shutdown());
 }
+
+#[test]
+fn detects_windows_temp_zip_preview_directories_accurately() {
+    use portgate_windows::controller::is_likely_temp_zip_preview_dir;
+    use std::path::Path;
+
+    let temp_dir = Path::new(r"C:\Users\ops\AppData\Local\Temp");
+
+    assert!(is_likely_temp_zip_preview_dir(
+        Path::new(r"C:\Users\ops\AppData\Local\Temp\Temp1_portgate-node-windows-amd64.zip"),
+        temp_dir,
+    ));
+    assert!(is_likely_temp_zip_preview_dir(
+        Path::new(r"C:\Users\ops\AppData\Local\Temp\Rar$EXa1234.5678"),
+        temp_dir,
+    ));
+    assert!(is_likely_temp_zip_preview_dir(
+        Path::new(r"C:\Users\ops\AppData\Local\Temp\7zO12345678"),
+        temp_dir,
+    ));
+    assert!(!is_likely_temp_zip_preview_dir(
+        Path::new(r"C:\Users\ops\Downloads\portgate-node-windows-amd64"),
+        temp_dir,
+    ));
+    assert!(!is_likely_temp_zip_preview_dir(
+        Path::new(r"C:\Users\ops\AppData\Local\Temp\portgate-extracted"),
+        temp_dir,
+    ));
+}
