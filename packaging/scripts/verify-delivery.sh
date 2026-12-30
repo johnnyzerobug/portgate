@@ -82,15 +82,25 @@ if [[ -z "${DIST_DIR}" ]]; then
     DIST_DIR="$(default_dist_dir "${VERSION}")"
 fi
 
-# Locate or build native portgate-server binary
+# Locate or build native portgate-server binary (ensure version matches workspace VERSION)
 if [[ -z "${SERVER_BIN}" ]]; then
+    CANDIDATE_SERVER=""
     if [[ -x "${PORTGATE_REPO_ROOT}/target/release/portgate-server" ]]; then
-        SERVER_BIN="${PORTGATE_REPO_ROOT}/target/release/portgate-server"
+        CANDIDATE_SERVER="${PORTGATE_REPO_ROOT}/target/release/portgate-server"
     elif [[ -x "${PORTGATE_REPO_ROOT}/target/debug/portgate-server" ]]; then
-        SERVER_BIN="${PORTGATE_REPO_ROOT}/target/debug/portgate-server"
-    else
+        CANDIDATE_SERVER="${PORTGATE_REPO_ROOT}/target/debug/portgate-server"
+    fi
+    if [[ -n "${CANDIDATE_SERVER}" ]]; then
+        BIN_VER="$("${CANDIDATE_SERVER}" --version 2>/dev/null | awk '{print $2}' || true)"
+        if [[ "${BIN_VER}" == "${VERSION}" ]]; then
+            SERVER_BIN="${CANDIDATE_SERVER}"
+        else
+            log_warn "Existing ${CANDIDATE_SERVER} has version '${BIN_VER:-unknown}' != '${VERSION}'; rebuilding release binary"
+        fi
+    fi
+    if [[ -z "${SERVER_BIN}" ]]; then
         [[ -f "${PORTGATE_REPO_ROOT}/web/dist/index.html" ]] || die "web/dist/index.html missing; run build-web.sh first."
-        log_info "Building portgate-server release binary for delivery verification"
+        log_info "Building portgate-server release binary (version=${VERSION}) for delivery verification"
         (cd "${PORTGATE_REPO_ROOT}" && cargo build --locked --release -p portgate-server)
         SERVER_BIN="${PORTGATE_REPO_ROOT}/target/release/portgate-server"
     fi

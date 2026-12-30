@@ -116,7 +116,7 @@ boundary = "----PortGateRealBoundary123"
 mp = (
     f"--{boundary}\r\nContent-Disposition: form-data; name=\"platform\"\r\n\r\nlinux\r\n"
     f"--{boundary}\r\nContent-Disposition: form-data; name=\"arch\"\r\n\r\namd64\r\n"
-    f"--{boundary}\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n0.6.0\r\n"
+    f"--{boundary}\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n1.0.0\r\n"
     f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"portgate\"\r\n"
     f"Content-Type: application/octet-stream\r\n\r\n#!/bin/sh\necho ok\n\r\n--{boundary}--\r\n"
 ).encode()
@@ -204,7 +204,7 @@ http_port = int(sys.argv[1])
 auth_info = json.load(open(sys.argv[2]))
 report = json.loads(sys.argv[3])
 assert report["ok"] is True
-assert report["bundle_version"] == "0.6.0", f"unexpected version: {report['bundle_version']}"
+assert report["bundle_version"] == "1.0.0", f"unexpected version: {report['bundle_version']}"
 assert report["bundle_id"] == "io.portgate.client", f"unexpected bundle_id: {report['bundle_id']}"
 assert report["echo_verified"] is True, "echo_verified must be true"
 session_id = report["session_id"]

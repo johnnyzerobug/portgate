@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "portgate-client-core"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3395,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "portgate-protocol"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "portgate-transport"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3440,7 +3440,7 @@ dependencies = [
 
 [[package]]
 name = "portgate-windows"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "dirs",

@@ -133,3 +133,12 @@ PORTGATE_ADMIN_PASSWORD='YourStrongAdminPassword' \
    - ZIP 内预签名客户端本体（Linux 二进制 / Windows `.exe` / macOS `.app` 内所有文件及符号链接）与上传原制品逐字节 SHA-256 100% 一致，且 macOS `.app` 在解包后仍严格通过 `codesign --verify --deep --strict`；
 4. **Docker 真 Linux 静态容器冒烟测试**：将从交付 ZIP 解压出的本机匹配架构 Linux 静态 `portgate` 二进制挂载进纯净容器（`alpine`/`busybox` 或零依赖 `scratch` 镜像），实测运行 `portgate --help` 与 `portgate probe`；
 5. **Linux 一次性引导脚本**：调用 `POST /api/v1/identities/:id/linux-bootstrap` 获取一次性令牌地址，校验首次 `GET` 返回 `200`、脚本通过 `sh -n` 语法校验且含 `chmod 600` 与制品 SHA-256，二次 `GET` 返回 `410 TOKEN_INVALID_OR_EXPIRED`。
+
+### 跨平台同标识并发与治理闭环验收（Milestone M8）
+
+```bash
+# 需先通过 build-all.sh 构建出真实三端制品
+./packaging/scripts/verify-cross-platform.sh
+```
+
+该脚本在真实单二进制 `portgate-server` 上完成：三端真实制品上传与动态交付包下载、Windows PE32+ x86-64 交付包逐字节与引导配置校验、**macOS 27 原生 `PortGate.app`（只读目录自动导入）与 Linux `FROM scratch` 静态容器客户端在同一标识下并行在线**（校验 `/api/v1/overview` 多节点地图与实时 TCP/UDP 转发），以及 `manual` 标识的新会话审批、IPC 续期审批、三级来源 IP 白名单与管理员强断 + 端口冷却全链路验证。

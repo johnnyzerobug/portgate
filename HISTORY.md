@@ -5,6 +5,16 @@ All notable changes to **PortGate** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-29
+
+### Added
+- **Phase 2 Cross-Platform Integration Gate & Release (Wave 6 / Milestone M8)**:
+  - Added reproducible Milestone M8 verification script (`packaging/scripts/verify-cross-platform.sh`) validating real single-binary `portgate-server` with real 3-platform artifacts (Linux `amd64`/`arm64` musl static binaries, signed macOS 27 `PortGate.app.zip`, Windows `x86_64` PE32+ GUI `.exe`), concurrent macOS 27 + Linux `FROM scratch` Docker container sessions under the same identity with dual-node offline map visibility and live TCP/UDP forwarding, plus manual approval, IPC renewal, 3-tier source IP whitelist, and admin force-disconnect + port cooldown.
+  - Completed full cross-language regression gate across all 4 stacks (Web console 18/18, Rust workspace 95/95, Windows native client 11/11, macOS 27 SwiftUI client 18/18 = 142/142 passing, zero warnings).
+
+### Fixed
+- **Delivery Verification Server Version Check (`packaging/scripts/verify-delivery.sh`)**: Automatically verifies existing `portgate-server --version` against the workspace version and rebuilds if stale before running delivery tests.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
